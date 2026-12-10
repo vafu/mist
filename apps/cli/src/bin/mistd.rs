@@ -756,6 +756,61 @@ fn parse_notify_actions(raw: &[String]) -> Vec<NotificationAction> {
         .collect()
 }
 
+/// Why a sender itself considers a notification quiet enough to keep on this
+/// device only.
+///
+/// The freedesktop spec has no event for a suppressed notification: applications
+/// such as Slack simply never call `Notify` while their window is focused, so
+/// there is nothing to observe and nothing to forward. What a sender can declare
+/// is that a notification it did post is quiet (`suppress-sound`), low priority
+/// (`urgency` 0) or ephemeral (`transient`). Relaying those would alert a phone
+/// for something the desktop deliberately did not.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum QuietHint {
+    SuppressSound,
+    LowUrgency,
+    Transient,
+}
+
+impl QuietHint {
+    fn description(self) -> &'static str {
+        match self {
+            Self::SuppressSound => "silent",
+            Self::LowUrgency => "low-urgency",
+            Self::Transient => "transient",
+        }
+    }
+}
+
+fn quiet_hint(hints: &HashMap<String, OwnedValue>) -> Option<QuietHint> {
+    if hint_bool(hints, "suppress-sound") {
+        return Some(QuietHint::SuppressSound);
+    }
+    if hint_integer(hints, "urgency") == Some(0) {
+        return Some(QuietHint::LowUrgency);
+    }
+    if hint_bool(hints, "transient") {
+        return Some(QuietHint::Transient);
+    }
+    None
+}
+
+fn hint_bool(hints: &HashMap<String, OwnedValue>, key: &str) -> bool {
+    hints
+        .get(key)
+        .and_then(|value| bool::try_from(value).ok())
+        .unwrap_or(false)
+}
+
+/// Reads an integer hint, which senders pack as whatever width they like.
+fn hint_integer(hints: &HashMap<String, OwnedValue>, key: &str) -> Option<u32> {
+    let value = hints.get(key)?;
+    u8::try_from(value)
+        .map(u32::from)
+        .or_else(|_| u32::try_from(value))
+        .ok()
+}
+
 fn guess_image_mime(path: &str) -> String {
     match std::path::Path::new(path)
         .extension()
@@ -1026,6 +1081,13 @@ async fn forward_desktop_notification(
     else {
         return;
     };
+    if let Some(quiet) = quiet_hint(&hints) {
+        eprintln!(
+            "mistd: not relaying {} notification {title:?} from {application}",
+            quiet.description()
+        );
+        return;
+    }
     // The desktop server signals an update through the `replaces_id` argument.
     // Reuse the id we assigned to the original call so paired devices treat it
     // as an update too, rather than as a new notification.
@@ -1261,6 +1323,40 @@ mod tests {
 
         assert_eq!(origins.len(), 1);
         assert_eq!(desktop_id_for_source(&origins, "peer", "phone:1"), Some(9));
+    }
+
+    #[test]
+    fn sender_declared_silent_notifications_are_quiet() {
+        let hints = HashMap::from([("suppress-sound".to_owned(), OwnedValue::from(true))]);
+
+        assert_eq!(quiet_hint(&hints), Some(QuietHint::SuppressSound));
+    }
+
+    #[test]
+    fn low_urgency_notifications_are_quiet() {
+        let hints = HashMap::from([("urgency".to_owned(), OwnedValue::from(0_u8))]);
+        let wide = HashMap::from([("urgency".to_owned(), OwnedValue::from(0_u32))]);
+
+        assert_eq!(quiet_hint(&hints), Some(QuietHint::LowUrgency));
+        assert_eq!(quiet_hint(&wide), Some(QuietHint::LowUrgency));
+    }
+
+    #[test]
+    fn transient_notifications_are_quiet() {
+        let hints = HashMap::from([("transient".to_owned(), OwnedValue::from(true))]);
+
+        assert_eq!(quiet_hint(&hints), Some(QuietHint::Transient));
+    }
+
+    #[test]
+    fn ordinary_notifications_are_relayed() {
+        let hints = HashMap::from([
+            ("urgency".to_owned(), OwnedValue::from(1_u8)),
+            ("suppress-sound".to_owned(), OwnedValue::from(false)),
+        ]);
+
+        assert_eq!(quiet_hint(&hints), None);
+        assert_eq!(quiet_hint(&HashMap::new()), None);
     }
 
     #[test]
