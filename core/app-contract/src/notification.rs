@@ -98,6 +98,10 @@ pub enum NotificationError {
     UnknownDevice { endpoint_id: String },
     #[error("no device is selected")]
     NoSelectedDevices,
+    #[error("notifications are not available for {endpoint_id}")]
+    IneligibleTarget { endpoint_id: String },
+    #[error("notifications are disabled")]
+    FeatureDisabled,
     #[error("device {endpoint_id} is disconnected")]
     Disconnected { endpoint_id: String },
     #[error("notification transport failed: {reason}")]

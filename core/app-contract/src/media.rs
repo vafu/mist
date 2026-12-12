@@ -118,6 +118,10 @@ pub enum MediaError {
     UnsupportedCommand { player_id: String },
     #[error("media transport failed: {reason}")]
     Transport { reason: String },
+    #[error("media is not available for {endpoint_id}")]
+    IneligibleTarget { endpoint_id: String },
+    #[error("media is disabled")]
+    FeatureDisabled,
     #[error("the media event stream is closed")]
     Closed,
     #[error("media subscriber missed {count} events")]

@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Button
@@ -175,6 +176,8 @@ private fun MistScreen(
                     items(state.devices, key = { it.endpointId }) { device ->
                         DeviceCard(
                             device = device,
+                            capabilities = state.peerCapabilities[device.endpointId],
+                            localCapabilities = state.localCapabilities,
                             busy = pendingAction != null,
                             onToggleSelected = {
                                 runAction("Updating") {
@@ -193,6 +196,21 @@ private fun MistScreen(
                             onForget = {
                                 runAction("Removing") {
                                     controller.forgetDevice(device.endpointId)
+                                }
+                            },
+                            onSetCapability = { capability, direction, enabled ->
+                                runAction("Updating capability") {
+                                    controller.setPeerCapability(
+                                        device.endpointId,
+                                        capability,
+                                        direction,
+                                        enabled,
+                                    )
+                                }
+                            },
+                            onSetLocalCapability = { capability, enabled ->
+                                runAction("Updating capability") {
+                                    controller.setLocalCapability(capability, enabled)
                                 }
                             },
                         )
@@ -370,12 +388,18 @@ private fun PermissionRow(
 @Composable
 private fun DeviceCard(
     device: ManagedDevice,
+    capabilities: PeerCapabilityState?,
+    localCapabilities: List<CapabilityPreference>,
     busy: Boolean,
     onToggleSelected: () -> Unit,
     onToggleConnection: () -> Unit,
     onForget: () -> Unit,
+    onSetCapability: (String, String, Boolean) -> Unit,
+    onSetLocalCapability: (String, Boolean) -> Unit,
 ) {
     val connected = device.status == DeviceStatus.CONNECTED
+    var expanded by remember { mutableStateOf(false) }
+    val local = localCapabilities.associateBy { it.capability }
     Card {
         Column {
             Row(
@@ -420,6 +444,86 @@ private fun DeviceCard(
                     TrashIcon()
                 }
             }
+            TextButton(
+                onClick = { expanded = !expanded },
+                enabled = !busy,
+                modifier = Modifier.padding(start = 16.dp),
+            ) {
+                Text(if (expanded) "Hide capabilities" else "Capabilities")
+            }
+            if (expanded) {
+                HorizontalDivider()
+                CAPABILITY_ORDER.forEach { capability ->
+                    CapabilityRow(
+                        capability = capability,
+                        localEnabled = local[capability]?.enabled ?: true,
+                        outbound = capabilities?.outbound?.get(capability) ?: true,
+                        inbound = capabilities?.inbound?.get(capability) ?: true,
+                        busy = busy,
+                        onToggleLocal = { enabled -> onSetLocalCapability(capability, enabled) },
+                        onToggleOutbound = { enabled ->
+                            onSetCapability(capability, "outbound", enabled)
+                        },
+                        onToggleInbound = { enabled ->
+                            onSetCapability(capability, "inbound", enabled)
+                        },
+                    )
+                }
+            }
+        }
+    }
+}
+
+private val CAPABILITY_ORDER = listOf("notifications", "clipboard", "media", "files")
+
+@Composable
+private fun CapabilityRow(
+    capability: String,
+    localEnabled: Boolean,
+    outbound: Boolean,
+    inbound: Boolean,
+    busy: Boolean,
+    onToggleLocal: (Boolean) -> Unit,
+    onToggleOutbound: (Boolean) -> Unit,
+    onToggleInbound: (Boolean) -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(capability.replaceFirstChar(Char::uppercase), style = MaterialTheme.typography.bodyLarge)
+            if (!localEnabled) {
+                Text(
+                    "Disabled globally",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
+        }
+        Switch(
+            checked = localEnabled,
+            onCheckedChange = onToggleLocal,
+            enabled = !busy,
+        )
+        Spacer(Modifier.width(16.dp))
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Text("Out", style = MaterialTheme.typography.labelSmall)
+            Switch(
+                checked = outbound && localEnabled,
+                onCheckedChange = onToggleOutbound,
+                enabled = !busy && localEnabled,
+            )
+        }
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Text("In", style = MaterialTheme.typography.labelSmall)
+            Switch(
+                checked = inbound && localEnabled,
+                onCheckedChange = onToggleInbound,
+                enabled = !busy && localEnabled,
+            )
         }
     }
 }

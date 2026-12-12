@@ -149,10 +149,17 @@ impl IrohPairing {
         recv: &mut RecvStream,
     ) -> Result<SessionHello, PairingError> {
         let hello = ControlFrame {
-            body: Some(control_frame::Body::SessionHello(session_hello(
-                self.session.device_info(),
-                self.session.endpoint().addr(),
-            ))),
+            body: Some(control_frame::Body::SessionHello({
+                let (outbound, inbound) = self
+                    .session
+                    .capability_wire_for(self.session.endpoint().id());
+                session_hello(
+                    self.session.device_info(),
+                    self.session.endpoint().addr(),
+                    &outbound,
+                    &inbound,
+                )
+            })),
         };
         write_control_frame(send, &hello)
             .await

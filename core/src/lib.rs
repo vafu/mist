@@ -4,6 +4,7 @@
 //! Iroh, persistence, protocol, and executor implementations and exposes only a
 //! narrow host construction seam.
 
+mod capability;
 mod clipboard;
 mod device;
 mod media;
@@ -17,14 +18,15 @@ mod transfer;
 pub mod host;
 
 pub(crate) use mist_app_contract::{
-    ActivatedNotificationAction, Clipboard, ClipboardContent, ClipboardError, ConnectionTransport,
-    ConsumedNotification, DeviceClass, DeviceError, DeviceEvent, DeviceEventKind, DeviceInfo,
-    DeviceManager, DeviceStatus, FileInboxStream, FileOffer, FileOfferStream, FileShare,
-    FileTransfer, ManagedDevice, Media, MediaCapabilities, MediaCommand, MediaCommandHandler,
-    MediaError, MediaEvent, MediaMetadata, MediaOrigin, MediaPlayer, MistApp, Notification,
-    NotificationAction, NotificationChannel, NotificationError, NotificationImage,
-    NotificationKind, Pairing, Platform, PlaybackStatus, ReceivedClipboard, ReceivedFile,
-    ReceivedNotification, TransferError,
+    ActivatedNotificationAction, Capabilities, Capability, CapabilityDirection, CapabilityError,
+    CapabilityPreference, CapabilityState, Clipboard, ClipboardContent, ClipboardError,
+    ConnectionTransport, ConsumedNotification, DeviceClass, DeviceError, DeviceEvent,
+    DeviceEventKind, DeviceInfo, DeviceManager, DeviceStatus, FileInboxStream, FileOffer,
+    FileOfferStream, FileShare, FileTransfer, LocalCapability, ManagedDevice, Media,
+    MediaCapabilities, MediaCommand, MediaCommandHandler, MediaError, MediaEvent, MediaMetadata,
+    MediaOrigin, MediaPlayer, MistApp, Notification, NotificationAction, NotificationChannel,
+    NotificationError, NotificationImage, NotificationKind, Pairing, PeerCapabilities, Platform,
+    PlaybackStatus, ReceivedClipboard, ReceivedFile, ReceivedNotification, TransferError,
 };
 
 /// Iroh application protocol negotiated by every Mist connection.

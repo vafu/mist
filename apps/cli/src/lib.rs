@@ -17,6 +17,10 @@ pub const INTERFACE_NAME: &str = "io.github.vafu.Mist1";
 /// platform, status, transport, selected.
 pub type DeviceRow = (String, String, String, String, String, String, bool);
 
+/// Serialized capability preference row: endpoint ID, capability, outbound,
+/// inbound, peer outbound, peer inbound. Endpoint ID is empty for local state.
+pub type CapabilityRow = (String, String, String, String, String, String);
+
 /// Serialized media player row: id, endpoint id, name, device name, origin,
 /// status, title, artist, album.
 pub type MediaRow = (
@@ -48,6 +52,22 @@ pub trait Mist {
     /// Whether at least one device is connected.
     #[zbus(property)]
     fn connected(&self) -> zbus::Result<bool>;
+
+    /// Effective capability matrix for the local device and every trusted peer.
+    #[zbus(property)]
+    fn capabilities(&self) -> zbus::Result<Vec<CapabilityRow>>;
+
+    /// Enables or disables one built-in capability globally.
+    fn set_local_capability(&self, capability: &str, enabled: bool) -> zbus::Result<()>;
+
+    /// Enables or disables one direction of a capability for one peer.
+    fn set_peer_capability(
+        &self,
+        endpoint_id: &str,
+        capability: &str,
+        direction: &str,
+        enabled: bool,
+    ) -> zbus::Result<()>;
 
     /// Creates a pairing offer and starts accepting it.
     fn start_pairing(&self) -> zbus::Result<String>;

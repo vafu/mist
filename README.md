@@ -55,6 +55,9 @@ for D-Bus and systemd user activation live under `apps/cli/dbus-1` and
 ```sh
 mist status
 mist devices
+mist capabilities
+mist capability-local notifications off
+mist capability-peer <endpoint-id> clipboard outbound off
 mist select <endpoint-id>
 mist connect <endpoint-id>
 mist disconnect <endpoint-id>
@@ -62,6 +65,9 @@ mist forget <endpoint-id>
 mist notify "Title" "Body"
 mist watch
 ```
+
+Add `--json` to `status`, `devices`, `pair`, or `watch` for machine-readable
+output. `watch --json` prints one JSON object per line.
 
 On Linux, `mistd` monitors calls to the standard desktop notification service
 and forwards them to selected devices. Notifications received from a peer are

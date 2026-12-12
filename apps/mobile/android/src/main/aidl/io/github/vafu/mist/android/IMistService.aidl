@@ -12,6 +12,9 @@ interface IMistService {
     void cancelPairing();
     void acceptPairing(String offer, IMistResultCallback callback);
     void selectDevice(String endpointId, boolean selected, IMistResultCallback callback);
+    void setLocalCapability(String capability, boolean enabled, IMistResultCallback callback);
+    void setPeerCapability(String endpointId, String capability, String direction, boolean enabled,
+        IMistResultCallback callback);
     void connectDevice(String endpointId, IMistResultCallback callback);
     void disconnectDevice(String endpointId, IMistResultCallback callback);
     void forgetDevice(String endpointId, IMistResultCallback callback);

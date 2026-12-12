@@ -3,7 +3,9 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 
-use crate::{Clipboard, DeviceManager, FileTransfer, Media, NotificationChannel, Pairing};
+use crate::{
+    Capabilities, Clipboard, DeviceManager, FileTransfer, Media, NotificationChannel, Pairing,
+};
 
 /// Root application contract for one running Mist instance.
 ///
@@ -17,6 +19,9 @@ pub trait MistApp: Send + Sync + Debug {
 
     /// Returns the paired-device management service.
     fn device_manager(&self) -> Arc<dyn DeviceManager>;
+
+    /// Returns per-peer capability support and preferences.
+    fn capabilities(&self) -> Arc<dyn Capabilities>;
 
     /// Returns the pairing service.
     fn pairing(&self) -> Arc<dyn Pairing>;

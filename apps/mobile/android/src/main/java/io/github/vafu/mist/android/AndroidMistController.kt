@@ -11,6 +11,8 @@ import android.os.Bundle
 import android.os.IBinder
 import io.github.vafu.mist.MistController
 import io.github.vafu.mist.MistControllerState
+import io.github.vafu.mist.CapabilityPreference
+import io.github.vafu.mist.PeerCapabilityState
 import io.github.vafu.mist.core.ClipboardContent
 import io.github.vafu.mist.core.ConnectionTransport
 import io.github.vafu.mist.core.DeviceClass
@@ -100,6 +102,21 @@ public class AndroidMistController(context: Context) : MistController {
 
     override suspend fun selectDevice(endpointId: String, selected: Boolean) {
         request { remote, callback -> remote.selectDevice(endpointId, selected, callback) }
+    }
+
+    override suspend fun setLocalCapability(capability: String, enabled: Boolean) {
+        request { remote, callback -> remote.setLocalCapability(capability, enabled, callback) }
+    }
+
+    override suspend fun setPeerCapability(
+        endpointId: String,
+        capability: String,
+        direction: String,
+        enabled: Boolean,
+    ) {
+        request { remote, callback ->
+            remote.setPeerCapability(endpointId, capability, direction, enabled, callback)
+        }
     }
 
     override suspend fun connectDevice(endpointId: String) {
@@ -261,13 +278,33 @@ public class AndroidMistController(context: Context) : MistController {
 private fun Bundle.toControllerState(): MistControllerState {
     @Suppress("DEPRECATION")
     val deviceBundles = getParcelableArrayList<Bundle>(KEY_DEVICES).orEmpty()
+    val localCapabilities = getStringArrayList(KEY_LOCAL_CAPABILITIES).orEmpty()
+        .mapNotNull(::parseCapabilityPreference)
+    val peerBundles = getParcelableArrayList<Bundle>(KEY_CAPABILITIES).orEmpty()
     return MistControllerState(
         endpointId = getString(KEY_ENDPOINT_ID).orEmpty(),
         devices = deviceBundles.map(Bundle::toManagedDevice),
+        localCapabilities = localCapabilities,
+        peerCapabilities = peerBundles.associate { bundle ->
+            bundle.getString("endpoint_id").orEmpty() to PeerCapabilityState(
+                outbound = bundle.getStringArrayList("outbound").orEmpty().toCapabilityMap(),
+                inbound = bundle.getStringArrayList("inbound").orEmpty().toCapabilityMap(),
+                peerOutbound = bundle.getStringArrayList("peer_outbound").orEmpty().toCapabilityMap(),
+                peerInbound = bundle.getStringArrayList("peer_inbound").orEmpty().toCapabilityMap(),
+            )
+        },
         ready = getBoolean(KEY_READY),
         startupError = getString(KEY_STARTUP_ERROR),
     )
 }
+
+private fun parseCapabilityPreference(value: String): CapabilityPreference? {
+    val (capability, enabled) = value.split('\u0000', limit = 2).takeIf { it.size == 2 } ?: return null
+    return CapabilityPreference(capability, enabled.toBoolean())
+}
+
+private fun List<String>.toCapabilityMap(): Map<String, Boolean> = mapNotNull(::parseCapabilityPreference)
+    .associate { it.capability to it.enabled }
 
 private fun Bundle.toManagedDevice(): ManagedDevice = ManagedDevice(
     endpointId = getString("endpoint_id").orEmpty(),

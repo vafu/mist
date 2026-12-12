@@ -16,6 +16,8 @@ import android.provider.MediaStore
 import android.util.Log
 import io.github.vafu.mist.android.R
 import io.github.vafu.mist.core.ClipboardContent
+import io.github.vafu.mist.core.Capabilities
+import io.github.vafu.mist.core.Capability
 import io.github.vafu.mist.core.Clipboard
 import io.github.vafu.mist.core.DeviceClass
 import io.github.vafu.mist.core.DeviceInfo
@@ -58,6 +60,7 @@ public class MistRuntimeService : Service() {
     private var foregroundStarted: Boolean = false
     private var app: MistApp? = null
     private var devices: DeviceManager? = null
+    private var capabilities: Capabilities? = null
     private var pairing: Pairing? = null
     private var notifications: MistNotificationChannel? = null
     private var clipboard: Clipboard? = null
@@ -120,6 +123,41 @@ public class MistRuntimeService : Service() {
         ) {
             runOperation(callback) {
                 requireDevices().select(endpointId, selected)
+                publishSnapshot()
+                Bundle.EMPTY
+            }
+        }
+
+        override fun setLocalCapability(
+            capability: String,
+            enabled: Boolean,
+            callback: IMistResultCallback,
+        ) {
+            runOperation(callback) {
+                requireCapabilities().setLocal(parseCapability(capability), enabled)
+                publishSnapshot()
+                Bundle.EMPTY
+            }
+        }
+
+        override fun setPeerCapability(
+            endpointId: String,
+            capability: String,
+            direction: String,
+            enabled: Boolean,
+            callback: IMistResultCallback,
+        ) {
+            runOperation(callback) {
+                requireCapabilities().setPreference(
+                    endpointId,
+                    parseCapability(capability),
+                    parseDirection(direction),
+                    if (enabled) {
+                        io.github.vafu.mist.core.CapabilityState.ENABLED
+                    } else {
+                        io.github.vafu.mist.core.CapabilityState.DISABLED
+                    },
+                )
                 publishSnapshot()
                 Bundle.EMPTY
             }
@@ -383,6 +421,7 @@ public class MistRuntimeService : Service() {
         }.onSuccess { runtime ->
             app = runtime
             devices = runtime.deviceManager()
+            capabilities = runtime.capabilities()
             pairing = runtime.pairing()
             notifications = runtime.notificationChannel()
             clipboard = runtime.clipboard()
@@ -779,7 +818,11 @@ public class MistRuntimeService : Service() {
         val manager = devices ?: return
         val managed = manager.list()
         managedDevices = managed
-        currentSnapshot = stateBundle(runtime.endpointId(), managed)
+        currentSnapshot = stateBundle(
+            runtime.endpointId(),
+            managed,
+            capabilities = capabilities,
+        )
         notifyCallbacks()
         refreshForegroundNotification()
     }
@@ -845,6 +888,9 @@ public class MistRuntimeService : Service() {
 
     private fun requireDevices(): DeviceManager =
         devices ?: error("Mist runtime is not ready")
+
+    private fun requireCapabilities(): Capabilities =
+        capabilities ?: error("Mist runtime is not ready")
 
     private fun requirePairing(): Pairing = pairing ?: error("Mist runtime is not ready")
 
@@ -975,6 +1021,8 @@ public class MistRuntimeService : Service() {
 internal const val KEY_READY: String = "ready"
 internal const val KEY_ENDPOINT_ID: String = "endpoint_id"
 internal const val KEY_DEVICES: String = "devices"
+internal const val KEY_CAPABILITIES: String = "capabilities"
+internal const val KEY_LOCAL_CAPABILITIES: String = "local_capabilities"
 internal const val KEY_STARTUP_ERROR: String = "startup_error"
 internal const val KEY_VALUE: String = "value"
 internal const val KEY_ID: String = "id"
@@ -1004,6 +1052,7 @@ internal const val KEY_CLIPBOARD_SHA256: String = "clipboard_sha256"
 private fun stateBundle(
     endpointId: String = "",
     devices: List<io.github.vafu.mist.core.ManagedDevice> = emptyList(),
+    capabilities: Capabilities? = null,
     startupError: String? = null,
 ): Bundle = Bundle().apply {
     putBoolean(KEY_READY, endpointId.isNotEmpty())
@@ -1023,7 +1072,43 @@ private fun stateBundle(
             }
         }),
     )
+    val local = capabilities?.local().orEmpty()
+    putStringArrayList(
+        KEY_LOCAL_CAPABILITIES,
+        ArrayList(local.map { "${it.capability.name}\u0000${it.enabled}" }),
+    )
+    val peers = capabilities?.peers().orEmpty()
+    putParcelableArrayList(
+        KEY_CAPABILITIES,
+        ArrayList(peers.map { peer ->
+            Bundle().apply {
+                putString("endpoint_id", peer.endpointId)
+                putStringArrayList(
+                    "outbound",
+                    ArrayList(peer.outbound.map { "${it.capability.name}\u0000${it.state == io.github.vafu.mist.core.CapabilityState.ENABLED}" }),
+                )
+                putStringArrayList(
+                    "inbound",
+                    ArrayList(peer.inbound.map { "${it.capability.name}\u0000${it.state == io.github.vafu.mist.core.CapabilityState.ENABLED}" }),
+                )
+                putStringArrayList(
+                    "peer_outbound",
+                    ArrayList(peer.peerOutbound.map { "${it.capability.name}\u0000${it.state == io.github.vafu.mist.core.CapabilityState.ENABLED}" }),
+                )
+                putStringArrayList(
+                    "peer_inbound",
+                    ArrayList(peer.peerInbound.map { "${it.capability.name}\u0000${it.state == io.github.vafu.mist.core.CapabilityState.ENABLED}" }),
+                )
+            }
+        }),
+    )
 }
+
+private fun parseCapability(value: String): Capability =
+    Capability.valueOf(value.uppercase())
+
+private fun parseDirection(value: String): io.github.vafu.mist.core.CapabilityDirection =
+    io.github.vafu.mist.core.CapabilityDirection.valueOf(value.uppercase())
 
 internal fun Notification.toBundle(): Bundle = Bundle().apply {
     putString(KEY_ID, id)

@@ -47,6 +47,15 @@ pub(crate) struct BlobAttachment {
 pub(crate) use BlobAttachment as ClipboardBlob;
 
 impl Outbound {
+    /// Capability required to deliver this message.
+    pub(crate) fn capability(&self) -> crate::Capability {
+        match self {
+            Self::Notification { .. } => crate::Capability::Notifications,
+            Self::Clipboard { .. } => crate::Capability::Clipboard,
+            Self::FileOffer(_) => crate::Capability::Files,
+        }
+    }
+
     /// Stable content fingerprint used for echo suppression.
     ///
     /// Returns `None` for messages that cannot echo, such as notifications.
@@ -135,6 +144,26 @@ impl Outbox {
             Outbound::Notification { notification, .. } => notification.id != notification_id,
             Outbound::Clipboard { .. } | Outbound::FileOffer(_) => true,
         });
+        let removed = before - queue.len();
+        if queue.is_empty() {
+            pending.remove(&endpoint_id);
+        }
+        removed
+    }
+
+    /// Drops queued content for one endpoint whose capability is no longer
+    /// eligible. Returns how many pending messages were removed.
+    pub(crate) fn retain_eligible(
+        &self,
+        endpoint_id: EndpointId,
+        mut eligible: impl FnMut(crate::Capability) -> bool,
+    ) -> usize {
+        let mut pending = self.pending.lock().unwrap_or_else(PoisonError::into_inner);
+        let Some(queue) = pending.get_mut(&endpoint_id) else {
+            return 0;
+        };
+        let before = queue.len();
+        queue.retain(|message| eligible(message.capability()));
         let removed = before - queue.len();
         if queue.is_empty() {
             pending.remove(&endpoint_id);

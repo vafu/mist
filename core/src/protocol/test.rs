@@ -9,6 +9,72 @@ use super::wire::{
 use super::{decode_notification, encode_notification};
 
 #[test]
+fn capability_snapshot_round_trips_as_one_control_frame() {
+    let outbound = vec![
+        (
+            crate::Capability::Notifications,
+            crate::CapabilityState::Disabled,
+        ),
+        (
+            crate::Capability::Clipboard,
+            crate::CapabilityState::Enabled,
+        ),
+    ];
+    let inbound = vec![
+        (
+            crate::Capability::Notifications,
+            crate::CapabilityState::Enabled,
+        ),
+        (
+            crate::Capability::Clipboard,
+            crate::CapabilityState::Disabled,
+        ),
+    ];
+    let frame = ControlFrame {
+        body: Some(control_frame::Body::CapabilitySnapshot(
+            super::encode_capability_snapshot(&outbound, &inbound),
+        )),
+    };
+
+    let decoded = ControlFrame::decode(frame.encode_to_vec().as_slice()).unwrap();
+    let control_frame::Body::CapabilitySnapshot(snapshot) = decoded.body.unwrap() else {
+        panic!("capability snapshot decoded as another control message");
+    };
+    let (decoded_outbound, decoded_inbound) = super::decode_capability_snapshot(snapshot).unwrap();
+    assert_eq!(decoded_outbound, outbound);
+    assert_eq!(decoded_inbound, inbound);
+}
+
+#[test]
+fn legacy_empty_capability_snapshot_is_treated_as_enabled() {
+    let hello = SessionHello {
+        protocol_version: 1,
+        device: Some(DeviceInfo {
+            display_name: "bridge".to_owned(),
+            device_class: DeviceClass::Laptop.into(),
+            platform: Platform::Linux.into(),
+        }),
+        capabilities: Some(CapabilitySnapshot {
+            capabilities: Vec::new(),
+        }),
+        addresses: Some(super::wire::AddressSnapshot {
+            revision: 1,
+            addresses: Vec::new(),
+        }),
+    };
+
+    let decoded = super::decode_session_hello(hello).unwrap();
+    assert_eq!(decoded.outbound_capabilities.len(), 4);
+    assert_eq!(decoded.inbound_capabilities.len(), 4);
+    assert!(
+        decoded
+            .outbound_capabilities
+            .iter()
+            .all(|(_, state)| *state == crate::CapabilityState::Enabled)
+    );
+}
+
+#[test]
 fn pairing_offer_round_trips() {
     let offer = PairingOffer {
         format_version: 1,

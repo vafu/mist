@@ -5,6 +5,7 @@
 //! implementation details of `mist-core`.
 
 mod app;
+mod capability;
 mod clipboard;
 mod device;
 mod media;
@@ -13,6 +14,10 @@ mod pairing;
 mod transfer;
 
 pub use app::MistApp;
+pub use capability::{
+    Capabilities, Capability, CapabilityDirection, CapabilityError, CapabilityPreference,
+    CapabilityState, LocalCapability, PeerCapabilities, SharedCapabilities,
+};
 pub use clipboard::{
     Clipboard, ClipboardContent, ClipboardError, ClipboardEventStream, ReceivedClipboard,
 };

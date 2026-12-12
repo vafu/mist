@@ -37,6 +37,10 @@ pub enum ClipboardError {
     UnknownDevice { endpoint_id: String },
     #[error("no device is selected")]
     NoSelectedDevices,
+    #[error("clipboard is not available for {endpoint_id}")]
+    IneligibleTarget { endpoint_id: String },
+    #[error("clipboard is disabled")]
+    FeatureDisabled,
     #[error("device {endpoint_id} is disconnected")]
     Disconnected { endpoint_id: String },
     #[error("clipboard content is too large")]

@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use iroh::address_lookup::{AddressLookup, EndpointInfo, Item};
 use iroh::{EndpointAddr, EndpointId, TransportAddr};
-use mist_app_contract::DeviceInfo;
+use mist_app_contract::{Capability, CapabilityDirection, CapabilityState, DeviceInfo};
 use n0_future::boxed::BoxStream;
 use n0_future::stream::{self, StreamExt};
 use thiserror::Error;
@@ -37,6 +37,26 @@ pub(crate) struct StoredDevice {
     pub(crate) selected: bool,
 }
 
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct StoredCapabilityPreference {
+    pub(crate) capability: Capability,
+    pub(crate) direction: CapabilityDirection,
+    pub(crate) state: CapabilityState,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct StoredPeerCapabilitySnapshot {
+    pub(crate) outbound: Vec<(Capability, CapabilityState)>,
+    pub(crate) inbound: Vec<(Capability, CapabilityState)>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct StoredPeerCapabilityPreferences {
+    pub(crate) endpoint_id: EndpointId,
+    pub(crate) preferences: Vec<StoredCapabilityPreference>,
+    pub(crate) snapshot: Option<StoredPeerCapabilitySnapshot>,
+}
+
 #[derive(Debug, Error)]
 pub(crate) enum StoreError {
     #[error("failed to create Mist storage directory: {0}")]
@@ -49,6 +69,8 @@ pub(crate) enum StoreError {
     CorruptDevice { endpoint_id: String, reason: String },
     #[error("stored address for {endpoint_id} is corrupt: {reason}")]
     CorruptAddress { endpoint_id: String, reason: String },
+    #[error("stored capability state is corrupt: {reason}")]
+    CorruptCapability { reason: String },
 }
 
 pub(crate) trait StateStore: Send + Sync + Debug {
@@ -63,6 +85,29 @@ pub(crate) trait StateStore: Send + Sync + Debug {
     ) -> Result<(), StoreError>;
     fn set_selected(&self, endpoint_id: EndpointId, selected: bool) -> Result<(), StoreError>;
     fn forget_device(&self, endpoint_id: EndpointId) -> Result<(), StoreError>;
+    fn load_local_capabilities(&self) -> Result<Vec<(Capability, bool)>, StoreError>;
+    fn set_local_capability(&self, capability: Capability, enabled: bool)
+    -> Result<(), StoreError>;
+    fn load_peer_capabilities(
+        &self,
+        endpoint_id: EndpointId,
+    ) -> Result<Option<StoredPeerCapabilityPreferences>, StoreError>;
+    fn load_all_peer_capabilities(
+        &self,
+    ) -> Result<Vec<StoredPeerCapabilityPreferences>, StoreError>;
+    fn set_peer_capability_preference(
+        &self,
+        endpoint_id: EndpointId,
+        capability: Capability,
+        direction: CapabilityDirection,
+        state: CapabilityState,
+    ) -> Result<(), StoreError>;
+    fn save_peer_capability_snapshot(
+        &self,
+        endpoint_id: EndpointId,
+        outbound: &[(Capability, CapabilityState)],
+        inbound: &[(Capability, CapabilityState)],
+    ) -> Result<(), StoreError>;
     fn load_addresses(&self, endpoint_id: EndpointId) -> Result<Vec<TransportAddr>, StoreError>;
     fn load_addresses_from(
         &self,

@@ -23,6 +23,8 @@ use tokio::sync::{Mutex, broadcast, mpsc};
 use self::address_publisher::PublishedAddresses;
 use self::outbox::{Outbound, Outbox};
 use self::registry::DeviceRegistry;
+use crate::capability::IrohCapabilities;
+use crate::capability::{ALL_CAPABILITIES, CapabilityRegistry};
 use crate::clipboard::IrohClipboard;
 use crate::device::RuntimeDeviceManager;
 use crate::media::{IrohMedia, MediaProvider, MediaRegistry};
@@ -126,6 +128,7 @@ pub(crate) struct Session {
     media: MediaRegistry,
     media_provider: StdMutex<Option<Arc<dyn MediaProvider>>>,
     media_command_handler: StdMutex<Option<Arc<dyn crate::MediaCommandHandler>>>,
+    capabilities: CapabilityRegistry,
     executor: Handle,
 }
 
@@ -147,6 +150,33 @@ impl Session {
         let (received_files, _) = broadcast::channel(64);
         let (pairing_attempts_tx, pairing_attempts_rx) = mpsc::channel(32);
         let devices = DeviceRegistry::new(store.load_devices()?);
+        let capabilities = CapabilityRegistry::new(Vec::new());
+        for (capability, enabled) in store.load_local_capabilities()? {
+            capabilities.set_enabled(capability, enabled);
+        }
+        for stored in store.load_all_peer_capabilities()? {
+            let mut policy = crate::capability::PeerCapabilityPolicy::enabled();
+            for preference in stored.preferences {
+                policy.set_state(
+                    preference.capability,
+                    preference.direction,
+                    preference.state,
+                );
+            }
+            if let Some(snapshot) = stored.snapshot {
+                policy.peer_advertised = true;
+                for (capability, state) in snapshot.outbound {
+                    policy.peer_outbound[crate::capability::capability_index(capability)] = state;
+                }
+                for (capability, state) in snapshot.inbound {
+                    policy.peer_inbound[crate::capability::capability_index(capability)] = state;
+                }
+            }
+            capabilities.load_peer(crate::capability::StoredPeerCapabilities {
+                endpoint_id: stored.endpoint_id,
+                policy,
+            });
+        }
         Ok(Arc::new(Self {
             endpoint,
             device_info: device_info.clone(),
@@ -174,6 +204,7 @@ impl Session {
             media: MediaRegistry::new(device_info.clone()),
             media_provider: StdMutex::new(None),
             media_command_handler: StdMutex::new(None),
+            capabilities,
             executor: Handle::current(),
         }))
     }
@@ -192,12 +223,95 @@ impl Session {
         &self.device_info
     }
 
+    pub(crate) fn capability_wire_for(
+        &self,
+        endpoint_id: EndpointId,
+    ) -> crate::capability::CapabilityWirePair {
+        let (outbound, inbound) = self.capabilities.advertised_states(endpoint_id);
+        (
+            ALL_CAPABILITIES.into_iter().zip(outbound).collect(),
+            ALL_CAPABILITIES.into_iter().zip(inbound).collect(),
+        )
+    }
+
+    pub(crate) fn apply_peer_capabilities(
+        &self,
+        endpoint_id: EndpointId,
+        outbound: &[(crate::Capability, crate::CapabilityState)],
+        inbound: &[(crate::Capability, crate::CapabilityState)],
+    ) {
+        let mut peer_outbound = [crate::CapabilityState::Disabled; 4];
+        let mut peer_inbound = [crate::CapabilityState::Disabled; 4];
+        for (capability, state) in outbound {
+            peer_outbound[crate::capability::capability_index(*capability)] = *state;
+        }
+        for (capability, state) in inbound {
+            peer_inbound[crate::capability::capability_index(*capability)] = *state;
+        }
+        self.capabilities
+            .replace_peer_snapshot(endpoint_id, peer_outbound, peer_inbound);
+        let _ = self
+            .store
+            .save_peer_capability_snapshot(endpoint_id, outbound, inbound);
+    }
+
+    pub(crate) fn publish_capability_change(&self) {
+        for (_, connection) in self.devices.selected_connections() {
+            if let Some(connection) = connection {
+                self.send_capability_snapshot(connection);
+            }
+        }
+    }
+
+    pub(crate) fn send_capability_snapshot(&self, connection: Connection) {
+        let endpoint_id = connection.remote_id();
+        let (outbound_states, inbound_states) = self.capabilities.advertised_states(endpoint_id);
+        let outbound = ALL_CAPABILITIES
+            .into_iter()
+            .zip(outbound_states)
+            .collect::<Vec<_>>();
+        let inbound = ALL_CAPABILITIES
+            .into_iter()
+            .zip(inbound_states)
+            .collect::<Vec<_>>();
+        self.executor.spawn(async move {
+            let Ok(mut stream) = connection.open_uni().await else {
+                return;
+            };
+            let frame = ControlFrame {
+                body: Some(control_frame::Body::CapabilitySnapshot(
+                    crate::protocol::encode_capability_snapshot(&outbound, &inbound),
+                )),
+            };
+            if write_control_frame(&mut stream, &frame).await.is_err() {
+                return;
+            }
+            let _ = stream.finish();
+        });
+    }
+
     pub(crate) fn executor(&self) -> &Handle {
         &self.executor
     }
 
     pub(crate) fn devices(&self) -> Vec<ManagedDevice> {
         self.devices.devices()
+    }
+
+    pub(crate) fn contains_device(&self, endpoint_id: EndpointId) -> bool {
+        self.devices.contains(endpoint_id)
+    }
+
+    pub(crate) fn capability_registry(&self) -> &CapabilityRegistry {
+        &self.capabilities
+    }
+
+    pub(crate) fn state_store(&self) -> &Arc<dyn StateStore> {
+        &self.store
+    }
+
+    pub(crate) fn outbox(&self) -> &Outbox {
+        &self.outbox
     }
 
     pub(crate) fn device(&self, endpoint_id: EndpointId) -> Option<ManagedDevice> {
@@ -647,6 +761,14 @@ impl Session {
                         reason: error.to_string(),
                     }
                 })?;
+                if !self
+                    .capabilities
+                    .allows_outbound(endpoint_id, crate::Capability::Media)
+                {
+                    return Err(MediaError::IneligibleTarget {
+                        endpoint_id: endpoint_id.to_string(),
+                    });
+                }
                 let connection =
                     self.devices
                         .connection(endpoint_id)
@@ -706,6 +828,11 @@ impl Session {
         path: String,
         targets: Vec<String>,
     ) -> Result<FileShare, TransferError> {
+        if !self.capabilities.supports(crate::Capability::Files)
+            || !self.capabilities.enabled(crate::Capability::Files)
+        {
+            return Err(TransferError::FeatureDisabled);
+        }
         let stored = self
             .files
             .import_file(std::path::PathBuf::from(&path))
@@ -819,6 +946,10 @@ impl Session {
                 .selected_connections()
                 .into_iter()
                 .map(|(endpoint_id, _)| endpoint_id)
+                .filter(|endpoint_id| {
+                    self.capabilities
+                        .allows_outbound(*endpoint_id, crate::Capability::Files)
+                })
                 .collect::<Vec<_>>();
             if selected.is_empty() {
                 return Err(TransferError::NoSelectedDevices);
@@ -836,6 +967,14 @@ impl Session {
                 if !self.devices.contains(endpoint_id) {
                     return Err(TransferError::UnknownDevice {
                         endpoint_id: target,
+                    });
+                }
+                if !self
+                    .capabilities
+                    .allows_outbound(endpoint_id, crate::Capability::Files)
+                {
+                    return Err(TransferError::IneligibleTarget {
+                        endpoint_id: endpoint_id.to_string(),
                     });
                 }
                 Ok(endpoint_id)
@@ -858,6 +997,7 @@ impl Session {
         self.start_connection_worker(connection.clone(), generation);
         self.start_address_publisher(connection.clone());
         self.start_outbox_flush(connection.clone());
+        self.send_capability_snapshot(connection.clone());
         self.send_media_snapshot_to(connection.clone());
         Ok(connection)
     }
@@ -973,6 +1113,12 @@ impl Session {
         };
         match frame.body {
             Some(control_frame::Body::Notification(wire)) => {
+                if !self
+                    .capabilities
+                    .allows_inbound(endpoint_id, crate::Capability::Notifications)
+                {
+                    return;
+                }
                 let Ok(decoded) = decode_notification_with_images(wire) else {
                     return;
                 };
@@ -997,6 +1143,12 @@ impl Session {
                 });
             }
             Some(control_frame::Body::ClipboardItem(wire)) => {
+                if !self
+                    .capabilities
+                    .allows_inbound(endpoint_id, crate::Capability::Clipboard)
+                {
+                    return;
+                }
                 let Ok(metadata) = decode_clipboard_item(wire) else {
                     return;
                 };
@@ -1048,6 +1200,12 @@ impl Session {
                 self.receive_notification_consumed(endpoint_id, wire);
             }
             Some(control_frame::Body::FileOffer(wire)) => {
+                if !self
+                    .capabilities
+                    .allows_inbound(endpoint_id, crate::Capability::Files)
+                {
+                    return;
+                }
                 let Ok(offer) = crate::protocol::decode_file_offer(wire) else {
                     return;
                 };
@@ -1070,9 +1228,21 @@ impl Session {
                 });
             }
             Some(control_frame::Body::MediaSnapshot(snapshot)) => {
+                if !self
+                    .capabilities
+                    .allows_inbound(endpoint_id, crate::Capability::Media)
+                {
+                    return;
+                }
                 Arc::clone(self).receive_media_snapshot(endpoint_id, snapshot);
             }
             Some(control_frame::Body::MediaCommand(request)) => {
+                if !self
+                    .capabilities
+                    .allows_inbound(endpoint_id, crate::Capability::Media)
+                {
+                    return;
+                }
                 self.receive_media_command(request).await;
             }
             Some(control_frame::Body::AddressSnapshot(snapshot)) => {
@@ -1084,6 +1254,43 @@ impl Session {
                 };
                 let _ =
                     self.sync_addresses(endpoint_id, AddressSource::AuthenticatedPeer, &addresses);
+            }
+            Some(control_frame::Body::CapabilityChanged(changed)) => {
+                let Ok((capability, outbound, inbound)) =
+                    crate::protocol::decode_capability_changed(changed)
+                else {
+                    return;
+                };
+                let policy = self
+                    .capabilities
+                    .peer(endpoint_id)
+                    .unwrap_or_else(crate::capability::PeerCapabilityPolicy::enabled);
+                let mut peer_outbound = policy.peer_outbound;
+                let mut peer_inbound = policy.peer_inbound;
+                peer_outbound[crate::capability::capability_index(capability)] = outbound;
+                peer_inbound[crate::capability::capability_index(capability)] = inbound;
+                self.capabilities
+                    .replace_peer_snapshot(endpoint_id, peer_outbound, peer_inbound);
+                let outbound_all = ALL_CAPABILITIES
+                    .into_iter()
+                    .zip(peer_outbound)
+                    .collect::<Vec<_>>();
+                let inbound_all = ALL_CAPABILITIES
+                    .into_iter()
+                    .zip(peer_inbound)
+                    .collect::<Vec<_>>();
+                let _ = self.store.save_peer_capability_snapshot(
+                    endpoint_id,
+                    &outbound_all,
+                    &inbound_all,
+                );
+            }
+            Some(control_frame::Body::CapabilitySnapshot(snapshot)) => {
+                let Ok((outbound, inbound)) = crate::protocol::decode_capability_snapshot(snapshot)
+                else {
+                    return;
+                };
+                self.apply_peer_capabilities(endpoint_id, &outbound, &inbound);
             }
             _ => {}
         }
@@ -1281,10 +1488,15 @@ impl Session {
                     return;
                 };
                 let response = ControlFrame {
-                    body: Some(control_frame::Body::SessionHello(session_hello(
-                        self.device_info(),
-                        self.endpoint.addr(),
-                    ))),
+                    body: Some(control_frame::Body::SessionHello({
+                        let (outbound, inbound) = self.capability_wire_for(endpoint_id);
+                        session_hello(
+                            self.device_info(),
+                            self.endpoint.addr(),
+                            &outbound,
+                            &inbound,
+                        )
+                    })),
                 };
                 if write_control_frame(&mut send, &response).await.is_err() {
                     return;
@@ -1292,6 +1504,11 @@ impl Session {
                 if send.finish().is_err() {
                     return;
                 }
+                self.apply_peer_capabilities(
+                    endpoint_id,
+                    &peer.outbound_capabilities,
+                    &peer.inbound_capabilities,
+                );
                 let _ = self.install(connection, peer.device, &peer.addresses);
             }
             _ => connection.close(2_u32.into(), b"unexpected session handshake"),
@@ -1330,10 +1547,15 @@ impl Session {
             write_control_frame(
                 &mut send,
                 &ControlFrame {
-                    body: Some(control_frame::Body::SessionHello(session_hello(
-                        self.device_info(),
-                        self.endpoint.addr(),
-                    ))),
+                    body: Some(control_frame::Body::SessionHello({
+                        let (outbound, inbound) = self.capability_wire_for(endpoint_id);
+                        session_hello(
+                            self.device_info(),
+                            self.endpoint.addr(),
+                            &outbound,
+                            &inbound,
+                        )
+                    })),
                 },
             )
             .await
@@ -1357,6 +1579,11 @@ impl Session {
             send.finish().map_err(|error| DeviceError::Protocol {
                 reason: error.to_string(),
             })?;
+            self.apply_peer_capabilities(
+                endpoint_id,
+                &peer.outbound_capabilities,
+                &peer.inbound_capabilities,
+            );
             self.install(connection, peer.device, &peer.addresses)
                 .map_err(|error| DeviceError::Storage {
                     reason: error.to_string(),
@@ -1416,12 +1643,24 @@ impl Session {
         if notification.kind == NotificationKind::Media {
             return Ok(());
         }
+        if !self.capabilities.supports(crate::Capability::Notifications)
+            || !self.capabilities.enabled(crate::Capability::Notifications)
+        {
+            return Err(NotificationError::FeatureDisabled);
+        }
 
-        let targets = self.resolve_targets(targets).map_err(|error| match error {
-            TargetError::Invalid(reason) => NotificationError::InvalidEndpointId { reason },
-            TargetError::Unknown(endpoint_id) => NotificationError::UnknownDevice { endpoint_id },
-            TargetError::NoSelected => NotificationError::NoSelectedDevices,
-        })?;
+        let targets = self
+            .resolve_capability_targets(targets, crate::Capability::Notifications)
+            .map_err(|error| match error {
+                TargetError::Invalid(reason) => NotificationError::InvalidEndpointId { reason },
+                TargetError::Unknown(endpoint_id) => {
+                    NotificationError::UnknownDevice { endpoint_id }
+                }
+                TargetError::NoSelected => NotificationError::NoSelectedDevices,
+                TargetError::Ineligible(endpoint_id) => {
+                    NotificationError::IneligibleTarget { endpoint_id }
+                }
+            })?;
 
         self.remember_sent_notification(notification);
         let mut images = Vec::new();
@@ -1479,6 +1718,11 @@ impl Session {
         content: &ClipboardContent,
         targets: Vec<String>,
     ) -> Result<(), ClipboardError> {
+        if !self.capabilities.supports(crate::Capability::Clipboard)
+            || !self.capabilities.enabled(crate::Capability::Clipboard)
+        {
+            return Err(ClipboardError::FeatureDisabled);
+        }
         let blob = match content {
             ClipboardContent::Text { text } => {
                 if text.is_empty() {
@@ -1495,11 +1739,16 @@ impl Session {
             ),
         };
 
-        let targets = self.resolve_targets(targets).map_err(|error| match error {
-            TargetError::Invalid(reason) => ClipboardError::InvalidEndpointId { reason },
-            TargetError::Unknown(endpoint_id) => ClipboardError::UnknownDevice { endpoint_id },
-            TargetError::NoSelected => ClipboardError::NoSelectedDevices,
-        })?;
+        let targets = self
+            .resolve_capability_targets(targets, crate::Capability::Clipboard)
+            .map_err(|error| match error {
+                TargetError::Invalid(reason) => ClipboardError::InvalidEndpointId { reason },
+                TargetError::Unknown(endpoint_id) => ClipboardError::UnknownDevice { endpoint_id },
+                TargetError::NoSelected => ClipboardError::NoSelectedDevices,
+                TargetError::Ineligible(endpoint_id) => {
+                    ClipboardError::IneligibleTarget { endpoint_id }
+                }
+            })?;
 
         for endpoint_id in targets {
             if let Some(blob) = blob.as_ref() {
@@ -1550,14 +1799,21 @@ impl Session {
         })
     }
 
-    /// Resolves explicit targets, or every selected device when none are given.
-    fn resolve_targets(&self, targets: Vec<String>) -> Result<Vec<EndpointId>, TargetError> {
+    /// Resolves explicit targets, or every eligible selected device when none
+    /// are given. Explicit targets fail as a whole when any peer is ineligible;
+    /// default fan-out filters ineligible peers and fails only when none remain.
+    fn resolve_capability_targets(
+        &self,
+        targets: Vec<String>,
+        capability: crate::Capability,
+    ) -> Result<Vec<EndpointId>, TargetError> {
         if targets.is_empty() {
             let selected = self
                 .devices
                 .selected_connections()
                 .into_iter()
                 .map(|(endpoint_id, _)| endpoint_id)
+                .filter(|endpoint_id| self.capabilities.allows_outbound(*endpoint_id, capability))
                 .collect::<Vec<_>>();
             if selected.is_empty() {
                 return Err(TargetError::NoSelected);
@@ -1572,6 +1828,9 @@ impl Session {
                     .map_err(|error| TargetError::Invalid(error.to_string()))?;
                 if !self.devices.contains(endpoint_id) {
                     return Err(TargetError::Unknown(target));
+                }
+                if !self.capabilities.allows_outbound(endpoint_id, capability) {
+                    return Err(TargetError::Ineligible(endpoint_id.to_string()));
                 }
                 Ok(endpoint_id)
             })
@@ -1630,6 +1889,12 @@ impl Session {
                 let Some(message) = session.outbox.pop(endpoint_id) else {
                     break;
                 };
+                if !session
+                    .capabilities
+                    .allows_outbound(endpoint_id, message.capability())
+                {
+                    continue;
+                }
                 if let Err(reason) = outbox::send(&connection, &message).await {
                     debug_assert!(!reason.is_empty());
                     session.outbox.push_front(endpoint_id, message);
@@ -1656,6 +1921,7 @@ enum TargetError {
     Invalid(String),
     Unknown(String),
     NoSelected,
+    Ineligible(String),
 }
 
 fn hex(bytes: &[u8]) -> String {
@@ -1725,6 +1991,7 @@ mod inbox_test {
 pub(crate) struct MistRuntime {
     session: Arc<Session>,
     devices: Arc<dyn DeviceManager>,
+    capabilities: Arc<dyn crate::Capabilities>,
     pairing: Arc<dyn Pairing>,
     notifications: Arc<dyn NotificationChannel>,
     clipboard: Arc<dyn Clipboard>,
@@ -1760,9 +2027,11 @@ impl MistRuntime {
             &session,
         )));
         let devices = Arc::new(RuntimeDeviceManager::new(Arc::clone(&session)));
+        let capabilities = Arc::new(IrohCapabilities::new(Arc::clone(&session)));
         Ok(Arc::new(Self {
             session,
             devices,
+            capabilities,
             pairing,
             notifications,
             clipboard,
@@ -1823,6 +2092,10 @@ impl MistApp for MistRuntime {
 
     fn device_manager(&self) -> Arc<dyn DeviceManager> {
         Arc::clone(&self.devices)
+    }
+
+    fn capabilities(&self) -> Arc<dyn crate::Capabilities> {
+        Arc::clone(&self.capabilities)
     }
 
     fn pairing(&self) -> Arc<dyn Pairing> {

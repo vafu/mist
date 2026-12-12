@@ -18,6 +18,16 @@
     <method name="ForgetDevice">
       <arg name="endpoint_id" type="s" direction="in"/>
     </method>
+    <method name="SetLocalCapability">
+      <arg name="capability" type="s" direction="in"/>
+      <arg name="enabled" type="b" direction="in"/>
+    </method>
+    <method name="SetPeerCapability">
+      <arg name="endpoint_id" type="s" direction="in"/>
+      <arg name="capability" type="s" direction="in"/>
+      <arg name="direction" type="s" direction="in"/>
+      <arg name="enabled" type="b" direction="in"/>
+    </method>
     <method name="PushNotification">
       <arg name="title" type="s" direction="in"/>
       <arg name="body" type="s" direction="in"/>
@@ -48,6 +58,7 @@
     </property>
     <property name="Devices" type="a(ssssssb)" access="read"/>
     <property name="Connected" type="b" access="read"/>
+    <property name="Capabilities" type="a(ssssss)" access="read"/>
     <property name="MediaPlayers" type="a(sssssssss)" access="read"/>
 
     <signal name="DeviceChanged">

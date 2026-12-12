@@ -14,7 +14,7 @@ use mist_app_contract::{
 use mist_core::host::MistFactory;
 use mist_linux::clipboard::{LocalClipboardProvider, WaylandClipboard};
 use mist_linux::media::{MprisMedia, MprisPublisher};
-use mist_linux::{BUS_NAME, DeviceRow, MediaRow, OBJECT_PATH, local_device_info};
+use mist_linux::{BUS_NAME, CapabilityRow, DeviceRow, MediaRow, OBJECT_PATH, local_device_info};
 use tokio::sync::{Mutex, watch};
 use tokio::task::JoinHandle;
 use zbus::message::Type;
@@ -103,6 +103,62 @@ impl MistDbus {
             .list()
             .iter()
             .any(|device| device.status == DeviceStatus::Connected)
+    }
+
+    #[zbus(property, name = "Capabilities")]
+    fn capabilities(&self) -> Vec<CapabilityRow> {
+        let capabilities = self.runtime.capabilities();
+        let mut rows = capabilities
+            .local()
+            .into_iter()
+            .map(|local| {
+                let state = if local.enabled { "enabled" } else { "disabled" };
+                (
+                    String::new(),
+                    local.capability.id().to_owned(),
+                    state.to_owned(),
+                    state.to_owned(),
+                    state.to_owned(),
+                    state.to_owned(),
+                )
+            })
+            .collect::<Vec<_>>();
+        for peer in capabilities.peers() {
+            rows.extend(capability_rows(&peer));
+        }
+        rows
+    }
+
+    fn set_local_capability(&self, capability: &str, enabled: bool) -> zbus::fdo::Result<()> {
+        let capability = parse_capability(capability)?;
+        self.runtime
+            .capabilities()
+            .set_local(capability, enabled)
+            .map_err(fdo_error)
+    }
+
+    fn set_peer_capability(
+        &self,
+        endpoint_id: &str,
+        capability: &str,
+        direction: &str,
+        enabled: bool,
+    ) -> zbus::fdo::Result<()> {
+        let capability = parse_capability(capability)?;
+        let direction = parse_direction(direction)?;
+        self.runtime
+            .capabilities()
+            .set_preference(
+                endpoint_id.to_owned(),
+                capability,
+                direction,
+                if enabled {
+                    mist_app_contract::CapabilityState::Enabled
+                } else {
+                    mist_app_contract::CapabilityState::Disabled
+                },
+            )
+            .map_err(fdo_error)
     }
 
     async fn start_pairing(&self) -> zbus::fdo::Result<String> {
@@ -1227,6 +1283,82 @@ fn parse_media_command(command: &str) -> Option<MediaCommand> {
         "previous" => MediaCommand::Previous,
         _ => return None,
     })
+}
+
+fn parse_capability(capability: &str) -> zbus::fdo::Result<mist_app_contract::Capability> {
+    match capability {
+        "notifications" => Ok(mist_app_contract::Capability::Notifications),
+        "clipboard" => Ok(mist_app_contract::Capability::Clipboard),
+        "media" => Ok(mist_app_contract::Capability::Media),
+        "files" => Ok(mist_app_contract::Capability::Files),
+        _ => Err(zbus::fdo::Error::InvalidArgs(format!(
+            "unknown capability {capability}"
+        ))),
+    }
+}
+
+fn parse_direction(direction: &str) -> zbus::fdo::Result<mist_app_contract::CapabilityDirection> {
+    match direction {
+        "outbound" => Ok(mist_app_contract::CapabilityDirection::Outbound),
+        "inbound" => Ok(mist_app_contract::CapabilityDirection::Inbound),
+        _ => Err(zbus::fdo::Error::InvalidArgs(format!(
+            "unknown capability direction {direction}"
+        ))),
+    }
+}
+
+fn state_label(enabled: bool) -> String {
+    if enabled { "enabled" } else { "disabled" }.to_owned()
+}
+
+fn capability_rows(peer: &mist_app_contract::PeerCapabilities) -> Vec<CapabilityRow> {
+    peer.outbound
+        .iter()
+        .map(|preference| {
+            let capability = preference.capability;
+            let inbound = peer
+                .inbound
+                .iter()
+                .find(|candidate| candidate.capability == capability)
+                .map_or("disabled", |candidate| {
+                    if candidate.state.is_enabled() {
+                        "enabled"
+                    } else {
+                        "disabled"
+                    }
+                });
+            let peer_outbound = peer
+                .peer_outbound
+                .iter()
+                .find(|candidate| candidate.capability == capability)
+                .map_or("disabled", |candidate| {
+                    if candidate.state.is_enabled() {
+                        "enabled"
+                    } else {
+                        "disabled"
+                    }
+                });
+            let peer_inbound = peer
+                .peer_inbound
+                .iter()
+                .find(|candidate| candidate.capability == capability)
+                .map_or("disabled", |candidate| {
+                    if candidate.state.is_enabled() {
+                        "enabled"
+                    } else {
+                        "disabled"
+                    }
+                });
+            (
+                peer.endpoint_id.clone(),
+                capability.id().to_owned(),
+                state_label(preference.state.is_enabled()),
+                inbound.to_owned(),
+                peer_outbound.to_owned(),
+                peer_inbound.to_owned(),
+            )
+        })
+        .collect()
 }
 
 fn media_row(player: mist_app_contract::MediaPlayer) -> MediaRow {

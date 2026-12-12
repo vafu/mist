@@ -2184,6 +2184,8 @@ dependencies = [
  "mist-app-contract",
  "mist-core",
  "qrcode",
+ "serde",
+ "serde_json",
  "thiserror 1.0.69",
  "tokio",
  "wl-clipboard-rs",

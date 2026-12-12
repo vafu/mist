@@ -25,5 +25,6 @@ message ControlFrame {
     NotificationActionActivated notification_action_activated = 11;
     FileOffer file_offer = 12;
     NotificationConsumed notification_consumed = 13;
+    CapabilitySnapshot capability_snapshot = 14;
   }
 }

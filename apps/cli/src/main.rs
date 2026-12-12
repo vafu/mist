@@ -3,10 +3,31 @@ use std::error::Error;
 use std::io;
 
 use futures_util::StreamExt;
-use mist_linux::{DeviceRow, MistProxy};
+use mist_linux::MistProxy;
 use qrcode::QrCode;
 use qrcode::render::unicode;
 use zbus::Connection;
+
+mod output;
+
+use output::{CapabilityOutput, DeviceOutput, PairOutput, StatusOutput, WatchEvent};
+
+const USAGE: &str = "Usage:
+  mist [--json] <command> [args]
+  mist status
+  mist devices
+  mist capabilities
+  mist capability-local <capability> <on|off>
+  mist capability-peer <endpoint-id> <capability> <outbound|inbound> <on|off>
+  mist pair | pair-cancel
+  mist select|unselect <endpoint-id>
+  mist connect|disconnect|forget <endpoint-id>
+  mist notify <title> [body] [--targets <id,...>]
+  mist clipboard <text> [--targets <id,...>]
+  mist clipboard-file <path> [mime-type] [--targets <id,...>]
+  mist share <path> [--targets <id,...>]
+  mist watch
+  mist shutdown";
 
 #[tokio::main]
 async fn main() {
@@ -17,13 +38,20 @@ async fn main() {
 }
 
 async fn run() -> Result<(), Box<dyn Error>> {
+    let mut arguments = env::args().skip(1).collect::<Vec<_>>();
+    let json = take_json_flag(&mut arguments);
     let connection = Connection::session().await?;
     let mist = MistProxy::new(&connection).await?;
-    let mut arguments = env::args().skip(1);
+    let mut arguments = arguments.into_iter();
     match arguments.next().as_deref() {
-        Some("status") if arguments.next().is_none() => status(&mist).await?,
-        Some("devices") if arguments.next().is_none() => devices(&mist).await?,
-        Some("pair") if arguments.next().is_none() => pair(&mist).await?,
+        Some("status") if arguments.next().is_none() => status(&mist, json).await?,
+        Some("devices") if arguments.next().is_none() => devices(&mist, json).await?,
+        Some("capabilities") if arguments.next().is_none() => {
+            capabilities(&mist, json).await?;
+        }
+        Some("capability-local") => capability_local(&mist, arguments).await?,
+        Some("capability-peer") => capability_peer(&mist, arguments).await?,
+        Some("pair") if arguments.next().is_none() => pair(&mist, json).await?,
         Some("pair-cancel") if arguments.next().is_none() => mist.cancel_pairing().await?,
         Some("select") => select(&mist, arguments, true).await?,
         Some("unselect") => select(&mist, arguments, false).await?,
@@ -34,22 +62,40 @@ async fn run() -> Result<(), Box<dyn Error>> {
         Some("clipboard") => clipboard(&mist, arguments).await?,
         Some("clipboard-file") => clipboard_file(&mist, arguments).await?,
         Some("share") => share_file(&mist, arguments).await?,
-        Some("watch") if arguments.next().is_none() => watch(&mist).await?,
+        Some("watch") if arguments.next().is_none() => watch(&mist, json).await?,
         Some("shutdown") if arguments.next().is_none() => mist.shutdown().await?,
-        _ => print_usage(),
+        _ => eprintln!("{USAGE}"),
     }
     Ok(())
 }
 
-async fn status(proxy: &MistProxy<'_>) -> zbus::Result<()> {
-    println!("endpoint: {}", proxy.endpoint_id().await?);
-    println!("connected: {}", proxy.connected().await?);
-    println!("devices: {}", proxy.devices().await?.len());
+async fn status(proxy: &MistProxy<'_>, json: bool) -> Result<(), Box<dyn Error>> {
+    let status = StatusOutput {
+        endpoint_id: proxy.endpoint_id().await?,
+        connected: proxy.connected().await?,
+        devices: proxy.devices().await?.len(),
+    };
+    if json {
+        print_json(&status)?;
+    } else {
+        println!("endpoint: {}", status.endpoint_id);
+        println!("connected: {}", status.connected);
+        println!("devices: {}", status.devices);
+    }
     Ok(())
 }
 
-async fn devices(proxy: &MistProxy<'_>) -> zbus::Result<()> {
-    let devices = proxy.devices().await?;
+async fn devices(proxy: &MistProxy<'_>, json: bool) -> Result<(), Box<dyn Error>> {
+    let devices = proxy
+        .devices()
+        .await?
+        .iter()
+        .map(DeviceOutput::from)
+        .collect::<Vec<_>>();
+    if json {
+        print_json(&devices)?;
+        return Ok(());
+    }
     if devices.is_empty() {
         println!("No paired devices");
         return Ok(());
@@ -60,8 +106,91 @@ async fn devices(proxy: &MistProxy<'_>) -> zbus::Result<()> {
     Ok(())
 }
 
-async fn pair(proxy: &MistProxy<'_>) -> Result<(), Box<dyn Error>> {
+async fn capabilities(proxy: &MistProxy<'_>, json: bool) -> Result<(), Box<dyn Error>> {
+    let rows = proxy
+        .capabilities()
+        .await?
+        .iter()
+        .map(CapabilityOutput::from)
+        .collect::<Vec<_>>();
+    if json {
+        print_json(&rows)?;
+        return Ok(());
+    }
+    for row in rows {
+        let scope = if row.endpoint_id.is_empty() {
+            "local"
+        } else {
+            &row.endpoint_id
+        };
+        println!(
+            "{scope} {}: outbound={} inbound={} peer_outbound={} peer_inbound={}",
+            row.capability, row.outbound, row.inbound, row.peer_outbound, row.peer_inbound
+        );
+    }
+    Ok(())
+}
+
+async fn capability_local(
+    proxy: &MistProxy<'_>,
+    mut arguments: impl Iterator<Item = String>,
+) -> Result<(), Box<dyn Error>> {
+    let capability = arguments
+        .next()
+        .ok_or_else(|| invalid_input("missing capability"))?;
+    let state = arguments
+        .next()
+        .ok_or_else(|| invalid_input("missing on|off"))?;
+    if arguments.next().is_some() {
+        return Err(invalid_input("too many arguments").into());
+    }
+    let enabled = parse_enabled(&state)?;
+    proxy.set_local_capability(&capability, enabled).await?;
+    Ok(())
+}
+
+async fn capability_peer(
+    proxy: &MistProxy<'_>,
+    mut arguments: impl Iterator<Item = String>,
+) -> Result<(), Box<dyn Error>> {
+    let endpoint_id = arguments
+        .next()
+        .ok_or_else(|| invalid_input("missing device endpoint ID"))?;
+    let capability = arguments
+        .next()
+        .ok_or_else(|| invalid_input("missing capability"))?;
+    let direction = arguments
+        .next()
+        .ok_or_else(|| invalid_input("missing outbound|inbound"))?;
+    let state = arguments
+        .next()
+        .ok_or_else(|| invalid_input("missing on|off"))?;
+    if arguments.next().is_some() {
+        return Err(invalid_input("too many arguments").into());
+    }
+    let enabled = parse_enabled(&state)?;
+    proxy
+        .set_peer_capability(&endpoint_id, &capability, &direction, enabled)
+        .await?;
+    Ok(())
+}
+
+fn parse_enabled(value: &str) -> Result<bool, io::Error> {
+    match value {
+        "on" | "enabled" | "true" | "1" => Ok(true),
+        "off" | "disabled" | "false" | "0" => Ok(false),
+        _ => Err(invalid_input("expected on or off")),
+    }
+}
+
+async fn pair(proxy: &MistProxy<'_>, json: bool) -> Result<(), Box<dyn Error>> {
     let offer = proxy.start_pairing().await?;
+    if json {
+        print_json(&PairOutput {
+            offer: offer.clone(),
+        })?;
+        return Ok(());
+    }
     match QrCode::new(offer.as_bytes()) {
         Ok(code) => {
             let image = code
@@ -208,7 +337,7 @@ fn split_targets(value: &str) -> impl Iterator<Item = String> + '_ {
         .map(str::to_owned)
 }
 
-async fn watch(proxy: &MistProxy<'_>) -> zbus::Result<()> {
+async fn watch(proxy: &MistProxy<'_>, json: bool) -> Result<(), Box<dyn Error>> {
     let mut device_changes = proxy.receive_device_changed().await?;
     let mut notifications = proxy.receive_notification_received().await?;
     let mut pairing_failures = proxy.receive_pairing_failed().await?;
@@ -217,15 +346,37 @@ async fn watch(proxy: &MistProxy<'_>) -> zbus::Result<()> {
         tokio::select! {
             Some(signal) = device_changes.next() => {
                 let args = signal.args()?;
-                println!("device changed: {}", args.endpoint_id());
+                if json {
+                    print_json_line(&WatchEvent::DeviceChanged {
+                        endpoint_id: args.endpoint_id().to_string(),
+                    })?;
+                } else {
+                    println!("device changed: {}", args.endpoint_id());
+                }
             }
             Some(signal) = notifications.next() => {
                 let args = signal.args()?;
-                println!("notification from {}: {} — {}", args.endpoint_id(), args.title(), args.body());
+                if json {
+                    print_json_line(&WatchEvent::Notification {
+                        endpoint_id: args.endpoint_id().to_string(),
+                        application: args.application().to_string(),
+                        title: args.title().to_string(),
+                        body: args.body().to_string(),
+                    })?;
+                } else {
+                    println!("notification from {}: {} — {}", args.endpoint_id(), args.title(), args.body());
+                }
             }
             Some(signal) = clipboard.next() => {
                 let args = signal.args()?;
-                if args.mime_type().starts_with("text/") {
+                if json {
+                    print_json_line(&WatchEvent::Clipboard {
+                        endpoint_id: args.endpoint_id().to_string(),
+                        mime_type: args.mime_type().to_string(),
+                        text: args.text().to_string(),
+                        path: args.path().to_string(),
+                    })?;
+                } else if args.mime_type().starts_with("text/") {
                     println!("clipboard from {}: {}", args.endpoint_id(), args.text());
                 } else {
                     println!(
@@ -238,18 +389,48 @@ async fn watch(proxy: &MistProxy<'_>) -> zbus::Result<()> {
             }
             Some(signal) = pairing_failures.next() => {
                 let args = signal.args()?;
-                eprintln!("pairing failed: {}", args.reason());
+                if json {
+                    print_json_line(&WatchEvent::PairingFailed {
+                        reason: args.reason().to_string(),
+                    })?;
+                } else {
+                    eprintln!("pairing failed: {}", args.reason());
+                }
             }
             else => return Ok(()),
         }
     }
 }
 
-fn print_device(device: &DeviceRow) {
-    let (endpoint_id, name, class, platform, status, transport, selected) = device;
+fn print_device(device: &DeviceOutput) {
+    let DeviceOutput {
+        endpoint_id,
+        display_name,
+        device_class,
+        platform,
+        status,
+        transport,
+        selected,
+    } = device;
     println!(
-        "{name}\n  id: {endpoint_id}\n  {class}/{platform} · {status} via {transport} · selected={selected}"
+        "{display_name}\n  id: {endpoint_id}\n  {device_class}/{platform} · {status} via {transport} · selected={selected}"
     );
+}
+
+fn take_json_flag(arguments: &mut Vec<String>) -> bool {
+    let before = arguments.len();
+    arguments.retain(|argument| argument != "--json");
+    before != arguments.len()
+}
+
+fn print_json(value: &impl serde::Serialize) -> Result<(), Box<dyn Error>> {
+    println!("{}", serde_json::to_string_pretty(value)?);
+    Ok(())
+}
+
+fn print_json_line(value: &impl serde::Serialize) -> Result<(), Box<dyn Error>> {
+    println!("{}", serde_json::to_string(value)?);
+    Ok(())
 }
 
 fn one_argument(
@@ -269,24 +450,9 @@ fn invalid_input(message: impl Into<String>) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidInput, message.into())
 }
 
-fn print_usage() {
-    eprintln!("Usage:");
-    eprintln!("  mist status");
-    eprintln!("  mist devices");
-    eprintln!("  mist pair | pair-cancel");
-    eprintln!("  mist select|unselect <endpoint-id>");
-    eprintln!("  mist connect|disconnect|forget <endpoint-id>");
-    eprintln!("  mist notify <title> [body] [--targets <id,...>]");
-    eprintln!("  mist clipboard <text> [--targets <id,...>]");
-    eprintln!("  mist clipboard-file <path> [mime-type] [--targets <id,...>]");
-    eprintln!("  mist share <path> [--targets <id,...>]");
-    eprintln!("  mist watch");
-    eprintln!("  mist shutdown");
-}
-
 #[cfg(test)]
 mod test {
-    use super::split_options;
+    use super::{parse_enabled, split_options, take_json_flag};
 
     #[test]
     fn targets_accept_comma_separated_and_repeated_forms() {
@@ -309,5 +475,21 @@ mod test {
         let (positional, targets) = split_options(vec!["hello".to_owned()]).unwrap();
         assert_eq!(positional, vec!["hello".to_owned()]);
         assert!(targets.is_empty());
+    }
+
+    #[test]
+    fn json_flag_is_removed_from_positional_arguments() {
+        let mut arguments = vec!["devices".to_owned(), "--json".to_owned()];
+        assert!(take_json_flag(&mut arguments));
+        assert_eq!(arguments, vec!["devices".to_owned()]);
+    }
+
+    #[test]
+    fn capability_toggle_accepts_common_spellings() {
+        assert!(parse_enabled("on").unwrap());
+        assert!(parse_enabled("enabled").unwrap());
+        assert!(!parse_enabled("off").unwrap());
+        assert!(!parse_enabled("disabled").unwrap());
+        assert!(parse_enabled("maybe").is_err());
     }
 }

@@ -63,6 +63,10 @@ pub enum TransferError {
     Unreadable { path: String, reason: String },
     #[error("no device is selected")]
     NoSelectedDevices,
+    #[error("file transfer is not available for {endpoint_id}")]
+    IneligibleTarget { endpoint_id: String },
+    #[error("file transfer is disabled")]
+    FeatureDisabled,
     #[error("file or directory is empty: {path}")]
     Empty { path: String },
     #[error("the destination directory is not writable: {reason}")]

@@ -13,7 +13,9 @@ use iroh_blobs::ticket::BlobTicket;
 use prost::Message;
 use thiserror::Error;
 
-use crate::{DeviceClass, DeviceInfo, Notification, NotificationKind, Platform};
+use crate::{
+    Capability, CapabilityState, DeviceClass, DeviceInfo, Notification, NotificationKind, Platform,
+};
 
 pub(crate) use self::wire::clipboard_item::Payload as ClipboardPayload;
 
@@ -56,6 +58,8 @@ pub(crate) enum ProtocolError {
     MissingDeviceInfo,
     #[error("session hello did not contain a capability snapshot")]
     MissingCapabilities,
+    #[error("invalid capability snapshot: {0}")]
+    InvalidCapabilities(String),
     #[error("device display name must contain between 1 and 128 characters")]
     InvalidDisplayName,
     #[error("notification field {0} exceeds its protocol limit")]
@@ -129,15 +133,20 @@ pub(crate) async fn read_control_frame(
 pub(crate) struct SessionHello {
     pub(crate) device: DeviceInfo,
     pub(crate) addresses: Vec<TransportAddr>,
+    pub(crate) outbound_capabilities: Vec<(Capability, CapabilityState)>,
+    pub(crate) inbound_capabilities: Vec<(Capability, CapabilityState)>,
 }
 
-pub(crate) fn session_hello(device: &DeviceInfo, endpoint: EndpointAddr) -> wire::SessionHello {
+pub(crate) fn session_hello(
+    device: &DeviceInfo,
+    endpoint: EndpointAddr,
+    outbound: &[(Capability, CapabilityState)],
+    inbound: &[(Capability, CapabilityState)],
+) -> wire::SessionHello {
     wire::SessionHello {
         protocol_version: SESSION_PROTOCOL_VERSION,
         device: Some(encode_device(device)),
-        capabilities: Some(wire::CapabilitySnapshot {
-            capabilities: Vec::new(),
-        }),
+        capabilities: Some(encode_capabilities(outbound, inbound)),
         addresses: Some(address_snapshot(0, endpoint.addrs)),
     }
 }
@@ -150,9 +159,21 @@ pub(crate) fn decode_session_hello(
             hello.protocol_version,
         ));
     }
-    let _capabilities = hello
-        .capabilities
-        .ok_or(ProtocolError::MissingCapabilities)?;
+    let (outbound_capabilities, inbound_capabilities) = decode_capabilities(
+        hello
+            .capabilities
+            .ok_or(ProtocolError::MissingCapabilities)?,
+    )?;
+    let (outbound_capabilities, inbound_capabilities) =
+        if outbound_capabilities.is_empty() && inbound_capabilities.is_empty() {
+            let enabled = crate::capability::ALL_CAPABILITIES
+                .into_iter()
+                .map(|capability| (capability, CapabilityState::Enabled))
+                .collect::<Vec<_>>();
+            (enabled.clone(), enabled)
+        } else {
+            (outbound_capabilities, inbound_capabilities)
+        };
     let device = decode_device(
         hello
             .device
@@ -161,7 +182,148 @@ pub(crate) fn decode_session_hello(
     )?;
     let addresses =
         decode_address_snapshot(hello.addresses.ok_or(ProtocolError::MissingAddresses)?)?;
-    Ok(SessionHello { device, addresses })
+    Ok(SessionHello {
+        device,
+        addresses,
+        outbound_capabilities,
+        inbound_capabilities,
+    })
+}
+
+pub(crate) fn encode_capability_snapshot(
+    outbound: &[(Capability, CapabilityState)],
+    inbound: &[(Capability, CapabilityState)],
+) -> wire::CapabilitySnapshot {
+    encode_capabilities(outbound, inbound)
+}
+
+pub(crate) fn decode_capability_snapshot(
+    snapshot: wire::CapabilitySnapshot,
+) -> Result<crate::capability::CapabilityWirePair, ProtocolError> {
+    decode_capabilities(snapshot)
+}
+
+pub(crate) fn decode_capability_changed(
+    changed: wire::CapabilityChanged,
+) -> Result<(Capability, CapabilityState, CapabilityState), ProtocolError> {
+    let wire_capability = changed
+        .capability
+        .ok_or_else(|| ProtocolError::InvalidCapabilities("missing capability".to_owned()))?;
+    let capability = capability_from_id(&wire_capability.id).ok_or_else(|| {
+        ProtocolError::InvalidCapabilities(format!("unknown capability {}", wire_capability.id))
+    })?;
+    let outbound = state_from_wire(
+        wire_capability.protocol_version,
+        wire_capability.source_state,
+    )?;
+    let inbound = state_from_wire(wire_capability.protocol_version, wire_capability.sink_state)?;
+    Ok((capability, outbound, inbound))
+}
+
+fn encode_capabilities(
+    outbound: &[(Capability, CapabilityState)],
+    inbound: &[(Capability, CapabilityState)],
+) -> wire::CapabilitySnapshot {
+    let mut capabilities = Vec::with_capacity(outbound.len().max(inbound.len()));
+    for (capability, outbound_state) in outbound {
+        let inbound_state = inbound
+            .iter()
+            .find(|(candidate, _)| candidate == capability)
+            .map_or(CapabilityState::Disabled, |(_, state)| *state);
+        capabilities.push(wire::Capability {
+            id: capability.id().to_owned(),
+            protocol_version: 1,
+            source_state: state_to_wire(*outbound_state).into(),
+            sink_state: state_to_wire(inbound_state).into(),
+        });
+    }
+    for (capability, inbound_state) in inbound {
+        if outbound
+            .iter()
+            .any(|(candidate, _)| candidate == capability)
+        {
+            continue;
+        }
+        capabilities.push(wire::Capability {
+            id: capability.id().to_owned(),
+            protocol_version: 1,
+            source_state: state_to_wire(CapabilityState::Disabled).into(),
+            sink_state: state_to_wire(*inbound_state).into(),
+        });
+    }
+    wire::CapabilitySnapshot { capabilities }
+}
+
+fn decode_capabilities(
+    snapshot: wire::CapabilitySnapshot,
+) -> Result<crate::capability::CapabilityWirePair, ProtocolError> {
+    let mut seen = std::collections::HashSet::new();
+    let mut outbound = Vec::with_capacity(snapshot.capabilities.len());
+    let mut inbound = Vec::with_capacity(snapshot.capabilities.len());
+    for capability in snapshot.capabilities {
+        let wire_capability = capability;
+        let capability_id = wire_capability.id.trim();
+        if capability_id.is_empty() {
+            return Err(ProtocolError::InvalidCapabilities(
+                "capability id is empty".to_owned(),
+            ));
+        }
+        let Some(capability) = capability_from_id(capability_id) else {
+            continue;
+        };
+        if !seen.insert(capability) {
+            return Err(ProtocolError::InvalidCapabilities(format!(
+                "duplicate capability {capability_id}"
+            )));
+        }
+        outbound.push((
+            capability,
+            state_from_wire(
+                wire_capability.protocol_version,
+                wire_capability.source_state,
+            )?,
+        ));
+        inbound.push((
+            capability,
+            state_from_wire(wire_capability.protocol_version, wire_capability.sink_state)?,
+        ));
+    }
+    Ok((outbound, inbound))
+}
+
+fn state_to_wire(state: CapabilityState) -> wire::CapabilityState {
+    match state {
+        CapabilityState::Enabled => wire::CapabilityState::Enabled,
+        CapabilityState::Disabled => wire::CapabilityState::Disabled,
+    }
+}
+
+fn state_from_wire(protocol_version: u32, state: i32) -> Result<CapabilityState, ProtocolError> {
+    if protocol_version != 1 {
+        return Err(ProtocolError::InvalidCapabilities(format!(
+            "unsupported capability protocol version {protocol_version}"
+        )));
+    }
+    match wire::CapabilityState::try_from(state) {
+        Ok(wire::CapabilityState::Enabled) => Ok(CapabilityState::Enabled),
+        Ok(wire::CapabilityState::Disabled | wire::CapabilityState::Unavailable) => {
+            Ok(CapabilityState::Disabled)
+        }
+        Ok(wire::CapabilityState::Unsupported) => Ok(CapabilityState::Disabled),
+        Err(_) => Err(ProtocolError::InvalidCapabilities(format!(
+            "unknown capability state {state}"
+        ))),
+    }
+}
+
+fn capability_from_id(id: &str) -> Option<Capability> {
+    match id {
+        "notifications" => Some(Capability::Notifications),
+        "clipboard" => Some(Capability::Clipboard),
+        "media" => Some(Capability::Media),
+        "files" => Some(Capability::Files),
+        _ => None,
+    }
 }
 
 pub(crate) fn address_snapshot(
@@ -445,6 +607,7 @@ pub(crate) fn message_name(body: &wire::control_frame::Body) -> &'static str {
         wire::control_frame::Body::MediaCommand(_) => "media command",
         wire::control_frame::Body::NotificationActionActivated(_) => "notification action",
         wire::control_frame::Body::NotificationConsumed(_) => "notification consumption",
+        wire::control_frame::Body::CapabilitySnapshot(_) => "capability snapshot",
         wire::control_frame::Body::FileOffer(_) => "file offer",
     }
 }

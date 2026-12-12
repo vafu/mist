@@ -5,10 +5,15 @@ use std::sync::{Mutex, PoisonError};
 
 use iroh::{EndpointId, RelayUrl, TransportAddr};
 use iroh_base::CustomAddr;
-use mist_app_contract::{DeviceClass, DeviceInfo, Platform};
+use mist_app_contract::{
+    Capability, CapabilityDirection, CapabilityState, DeviceClass, DeviceInfo, Platform,
+};
 use rusqlite::{Connection, OptionalExtension, params};
 
-use super::{AddressSource, StateStore, StoreError, StoredDevice};
+use super::{
+    AddressSource, StateStore, StoreError, StoredCapabilityPreference, StoredDevice,
+    StoredPeerCapabilityPreferences, StoredPeerCapabilitySnapshot,
+};
 
 #[derive(Debug)]
 pub(crate) struct SqliteStateStore {
@@ -48,6 +53,20 @@ impl SqliteStateStore {
                  kind INTEGER NOT NULL,
                  value TEXT NOT NULL,
                  PRIMARY KEY(endpoint_id, source, kind, value)
+             );
+             CREATE TABLE IF NOT EXISTS local_capabilities (
+                 capability TEXT PRIMARY KEY NOT NULL,
+                 enabled INTEGER NOT NULL CHECK (enabled IN (0, 1))
+             );
+             CREATE TABLE IF NOT EXISTS peer_capabilities (
+                 endpoint_id TEXT NOT NULL REFERENCES devices(endpoint_id) ON DELETE CASCADE,
+                 capability TEXT NOT NULL,
+                 outbound INTEGER NOT NULL CHECK (outbound IN (0, 1)),
+                 inbound INTEGER NOT NULL CHECK (inbound IN (0, 1)),
+                 peer_outbound INTEGER NOT NULL CHECK (peer_outbound IN (0, 1)),
+                 peer_inbound INTEGER NOT NULL CHECK (peer_inbound IN (0, 1)),
+                 snapshot_seen INTEGER NOT NULL CHECK (snapshot_seen IN (0, 1)) DEFAULT 0,
+                 PRIMARY KEY(endpoint_id, capability)
              );",
         )?;
         Ok(Self {
@@ -183,6 +202,192 @@ impl StateStore for SqliteStateStore {
         Ok(())
     }
 
+    fn load_local_capabilities(&self) -> Result<Vec<(Capability, bool)>, StoreError> {
+        let connection = self.connection();
+        let mut statement = connection
+            .prepare("SELECT capability, enabled FROM local_capabilities ORDER BY capability")?;
+        let rows = statement.query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, bool>(1)?))
+        })?;
+        rows.map(|row| {
+            let (id, enabled) = row?;
+            decode_capability(&id)
+                .map(|capability| (capability, enabled))
+                .ok_or_else(|| StoreError::CorruptCapability {
+                    reason: format!("unknown local capability {id}"),
+                })
+        })
+        .collect()
+    }
+
+    fn set_local_capability(
+        &self,
+        capability: Capability,
+        enabled: bool,
+    ) -> Result<(), StoreError> {
+        self.connection().execute(
+            "INSERT INTO local_capabilities(capability, enabled) VALUES (?1, ?2)
+             ON CONFLICT(capability) DO UPDATE SET enabled = excluded.enabled",
+            params![capability.id(), enabled],
+        )?;
+        Ok(())
+    }
+
+    fn load_peer_capabilities(
+        &self,
+        endpoint_id: EndpointId,
+    ) -> Result<Option<StoredPeerCapabilityPreferences>, StoreError> {
+        let endpoint = endpoint_id.to_string();
+        let connection = self.connection();
+        let mut statement = connection.prepare(
+            "SELECT capability, outbound, inbound, peer_outbound, peer_inbound, snapshot_seen
+             FROM peer_capabilities WHERE endpoint_id = ?1 ORDER BY capability",
+        )?;
+        let rows = statement.query_map([&endpoint], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, bool>(1)?,
+                row.get::<_, bool>(2)?,
+                row.get::<_, bool>(3)?,
+                row.get::<_, bool>(4)?,
+                row.get::<_, bool>(5)?,
+            ))
+        })?;
+        let mut preferences = Vec::new();
+        let mut snapshot_outbound = Vec::new();
+        let mut snapshot_inbound = Vec::new();
+        let mut snapshot_seen = false;
+        for row in rows {
+            let (id, outbound, inbound, peer_outbound, peer_inbound, seen) = row?;
+            let capability =
+                decode_capability(&id).ok_or_else(|| StoreError::CorruptCapability {
+                    reason: format!("unknown peer capability {id}"),
+                })?;
+            preferences.push(StoredCapabilityPreference {
+                capability,
+                direction: CapabilityDirection::Outbound,
+                state: state_from_bool(outbound),
+            });
+            preferences.push(StoredCapabilityPreference {
+                capability,
+                direction: CapabilityDirection::Inbound,
+                state: state_from_bool(inbound),
+            });
+            if seen {
+                snapshot_seen = true;
+                snapshot_outbound.push((capability, state_from_bool(peer_outbound)));
+                snapshot_inbound.push((capability, state_from_bool(peer_inbound)));
+            }
+        }
+        if preferences.is_empty() {
+            return Ok(None);
+        }
+        Ok(Some(StoredPeerCapabilityPreferences {
+            endpoint_id,
+            preferences,
+            snapshot: snapshot_seen.then_some(StoredPeerCapabilitySnapshot {
+                outbound: snapshot_outbound,
+                inbound: snapshot_inbound,
+            }),
+        }))
+    }
+
+    fn load_all_peer_capabilities(
+        &self,
+    ) -> Result<Vec<StoredPeerCapabilityPreferences>, StoreError> {
+        let endpoints = self
+            .connection()
+            .prepare("SELECT DISTINCT endpoint_id FROM peer_capabilities ORDER BY endpoint_id")?
+            .query_map([], |row| row.get::<_, String>(0))?
+            .collect::<Result<Vec<_>, _>>()?;
+        endpoints
+            .into_iter()
+            .map(|endpoint| {
+                let endpoint_id =
+                    EndpointId::from_str(&endpoint).map_err(|error| StoreError::CorruptDevice {
+                        endpoint_id: endpoint.clone(),
+                        reason: error.to_string(),
+                    })?;
+                self.load_peer_capabilities(endpoint_id)?.ok_or_else(|| {
+                    StoreError::CorruptCapability {
+                        reason: format!("capability rows disappeared for {endpoint}"),
+                    }
+                })
+            })
+            .collect()
+    }
+
+    fn set_peer_capability_preference(
+        &self,
+        endpoint_id: EndpointId,
+        capability: Capability,
+        direction: CapabilityDirection,
+        state: CapabilityState,
+    ) -> Result<(), StoreError> {
+        let endpoint = endpoint_id.to_string();
+        let enabled = state.is_enabled();
+        let column = match direction {
+            CapabilityDirection::Outbound => "outbound",
+            CapabilityDirection::Inbound => "inbound",
+        };
+        let mut connection = self.connection();
+        let transaction = connection.transaction()?;
+        transaction.execute(
+            "INSERT INTO peer_capabilities(
+                 endpoint_id, capability, outbound, inbound, peer_outbound, peer_inbound
+             ) VALUES (?1, ?2, 1, 1, 1, 1)
+             ON CONFLICT(endpoint_id, capability) DO NOTHING",
+            params![endpoint, capability.id()],
+        )?;
+        transaction.execute(
+            &format!(
+                "UPDATE peer_capabilities SET {column} = ?3
+                 WHERE endpoint_id = ?1 AND capability = ?2"
+            ),
+            params![endpoint, capability.id(), enabled],
+        )?;
+        transaction.commit()?;
+        Ok(())
+    }
+
+    fn save_peer_capability_snapshot(
+        &self,
+        endpoint_id: EndpointId,
+        outbound: &[(Capability, CapabilityState)],
+        inbound: &[(Capability, CapabilityState)],
+    ) -> Result<(), StoreError> {
+        let endpoint = endpoint_id.to_string();
+        let mut connection = self.connection();
+        let transaction = connection.transaction()?;
+        for capability in [
+            Capability::Notifications,
+            Capability::Clipboard,
+            Capability::Media,
+            Capability::Files,
+        ] {
+            let peer_outbound = outbound
+                .iter()
+                .find(|(peer_capability, _)| *peer_capability == capability)
+                .is_some_and(|(_, state)| state.is_enabled());
+            let peer_inbound = inbound
+                .iter()
+                .find(|(peer_capability, _)| *peer_capability == capability)
+                .is_some_and(|(_, state)| state.is_enabled());
+            transaction.execute(
+                "INSERT INTO peer_capabilities(
+                     endpoint_id, capability, outbound, inbound, peer_outbound, peer_inbound, snapshot_seen
+                 ) VALUES (?1, ?2, 1, 1, ?3, ?4, 1)
+                 ON CONFLICT(endpoint_id, capability) DO UPDATE SET
+                     peer_outbound = excluded.peer_outbound,
+                     peer_inbound = excluded.peer_inbound,
+                     snapshot_seen = 1",
+                params![endpoint, capability.id(), peer_outbound, peer_inbound],
+            )?;
+        }
+        transaction.commit()?;
+        Ok(())
+    }
+
     fn load_addresses(&self, endpoint_id: EndpointId) -> Result<Vec<TransportAddr>, StoreError> {
         let endpoint = endpoint_id.to_string();
         let connection = self.connection();
@@ -275,6 +480,24 @@ fn encode_class(class: DeviceClass) -> i64 {
         DeviceClass::Desktop => 4,
         DeviceClass::Server => 5,
         DeviceClass::Other => 6,
+    }
+}
+
+fn decode_capability(id: &str) -> Option<Capability> {
+    match id {
+        "notifications" => Some(Capability::Notifications),
+        "clipboard" => Some(Capability::Clipboard),
+        "media" => Some(Capability::Media),
+        "files" => Some(Capability::Files),
+        _ => None,
+    }
+}
+
+fn state_from_bool(enabled: bool) -> CapabilityState {
+    if enabled {
+        CapabilityState::Enabled
+    } else {
+        CapabilityState::Disabled
     }
 }
 
