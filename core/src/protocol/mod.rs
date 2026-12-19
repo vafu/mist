@@ -94,9 +94,28 @@ pub(crate) async fn write_control_frame(
         .map_err(|error| ProtocolError::Write(error.to_string()))
 }
 
-pub(crate) async fn read_control_frame(
+pub(crate) async fn write_message<M: Message>(
+    stream: &mut SendStream,
+    message: &M,
+) -> Result<(), ProtocolError> {
+    let encoded = message.encode_length_delimited_to_vec();
+    if encoded.len() > MAX_CONTROL_FRAME_SIZE {
+        return Err(ProtocolError::FrameTooLarge);
+    }
+    stream
+        .write_all(&encoded)
+        .await
+        .map_err(|error| ProtocolError::Write(error.to_string()))
+}
+
+pub(crate) async fn read_message<M: Message + Default>(
     stream: &mut RecvStream,
-) -> Result<wire::ControlFrame, ProtocolError> {
+) -> Result<M, ProtocolError> {
+    let encoded = read_length_delimited(stream).await?;
+    M::decode(encoded.as_slice()).map_err(ProtocolError::Decode)
+}
+
+async fn read_length_delimited(stream: &mut RecvStream) -> Result<Vec<u8>, ProtocolError> {
     let mut prefix = Vec::with_capacity(10);
     for _ in 0..10 {
         let mut byte = [0_u8; 1];
@@ -126,6 +145,13 @@ pub(crate) async fn read_control_frame(
         .read_exact(&mut encoded)
         .await
         .map_err(|error| ProtocolError::Read(error.to_string()))?;
+    Ok(encoded)
+}
+
+pub(crate) async fn read_control_frame(
+    stream: &mut RecvStream,
+) -> Result<wire::ControlFrame, ProtocolError> {
+    let encoded = read_length_delimited(stream).await?;
     wire::ControlFrame::decode(encoded.as_slice()).map_err(ProtocolError::Decode)
 }
 

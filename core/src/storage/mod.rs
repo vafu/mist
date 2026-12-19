@@ -3,6 +3,7 @@
 mod sqlite;
 
 use std::fmt::Debug;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use iroh::address_lookup::{AddressLookup, EndpointInfo, Item};
@@ -13,6 +14,23 @@ use n0_future::stream::{self, StreamExt};
 use thiserror::Error;
 
 pub(crate) use sqlite::SqliteStateStore;
+
+/// One vault known to the local runtime.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct StoredVault {
+    pub(crate) vault_id: String,
+    pub(crate) name: String,
+    pub(crate) access: mist_app_contract::VaultAccess,
+}
+
+/// One device's membership in a vault.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct StoredVaultMember {
+    pub(crate) vault_id: String,
+    pub(crate) endpoint_id: EndpointId,
+    pub(crate) access: mist_app_contract::VaultAccess,
+    pub(crate) granted: bool,
+}
 
 /// Why a transport address is trusted by the local runtime.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -71,11 +89,26 @@ pub(crate) enum StoreError {
     CorruptAddress { endpoint_id: String, reason: String },
     #[error("stored capability state is corrupt: {reason}")]
     CorruptCapability { reason: String },
+    #[error("stored vault {vault_id} is corrupt: {reason}")]
+    CorruptVault { vault_id: String, reason: String },
 }
 
 pub(crate) trait StateStore: Send + Sync + Debug {
     fn load_identity(&self) -> Result<Option<[u8; 32]>, StoreError>;
     fn save_identity(&self, identity: &[u8; 32]) -> Result<(), StoreError>;
+    fn delete_identity(&self) -> Result<(), StoreError>;
+    fn load_secret(&self, key: &str) -> Result<Option<Vec<u8>>, StoreError>;
+    fn save_secret(&self, key: &str, value: &[u8]) -> Result<(), StoreError>;
+    fn delete_secret(&self, key: &str) -> Result<(), StoreError>;
+    fn load_vaults(&self) -> Result<Vec<StoredVault>, StoreError>;
+    fn load_vault(&self, vault_id: &str) -> Result<Option<StoredVault>, StoreError>;
+    fn upsert_vault(&self, vault: &StoredVault) -> Result<(), StoreError>;
+    fn load_vault_members(&self, vault_id: &str) -> Result<Vec<StoredVaultMember>, StoreError>;
+    fn upsert_vault_member(&self, member: &StoredVaultMember) -> Result<(), StoreError>;
+    fn load_vault_location(&self, vault_id: &str) -> Result<Option<PathBuf>, StoreError>;
+    fn vault_id_for_location(&self, path: &Path) -> Result<Option<String>, StoreError>;
+    fn set_vault_location(&self, vault_id: &str, path: &Path) -> Result<(), StoreError>;
+    fn remove_vault_location(&self, vault_id: &str) -> Result<(), StoreError>;
     fn load_devices(&self) -> Result<Vec<StoredDevice>, StoreError>;
     fn upsert_device(
         &self,

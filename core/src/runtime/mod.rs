@@ -40,15 +40,19 @@ use crate::protocol::{
     decode_session_hello, encode_media_command, encode_media_snapshot, read_control_frame,
     session_hello, write_control_frame,
 };
+use crate::secrets::SecretStore;
 use crate::storage::{AddressSource, StateStore, StoreError};
 use crate::transfer::{BlobStore, StoredBlob};
+use crate::vault::{IrohVaults, accept_vault_grant};
 use crate::{
     Clipboard, ClipboardContent, ClipboardError, ConsumedNotification, DeviceError, DeviceInfo,
     DeviceManager, FileOffer, FileShare, FileTransfer, MIST_ALPN, ManagedDevice, MediaCommand,
     MediaError, MediaEvent, MediaPlayer, MistApp, Notification, NotificationChannel,
     NotificationError, NotificationKind, Pairing, ReceivedClipboard, ReceivedNotification,
-    TransferError,
+    TransferError, VAULT_ALPN, Vaults,
 };
+use iroh_replica::Vault as ReplicaVault;
+use iroh_replica::iroh_backend::IrohNode;
 
 pub(crate) use builder::MistBuilder;
 
@@ -129,10 +133,14 @@ pub(crate) struct Session {
     media_provider: StdMutex<Option<Arc<dyn MediaProvider>>>,
     media_command_handler: StdMutex<Option<Arc<dyn crate::MediaCommandHandler>>>,
     capabilities: CapabilityRegistry,
+    node: Arc<IrohNode>,
+    secrets: Arc<dyn SecretStore>,
+    vault_registry: StdMutex<std::collections::HashMap<String, ReplicaVault>>,
     executor: Handle,
 }
 
 impl Session {
+    #[allow(clippy::too_many_arguments)]
     fn new(
         endpoint: Endpoint,
         device_info: &DeviceInfo,
@@ -141,6 +149,8 @@ impl Session {
         blob_directory: std::path::PathBuf,
         files: Arc<dyn BlobStore>,
         file_inbox_directory: Option<std::path::PathBuf>,
+        node: Arc<IrohNode>,
+        secrets: Arc<dyn SecretStore>,
     ) -> Result<Arc<Self>, StoreError> {
         let (notifications, _) = broadcast::channel(256);
         let (clipboard, _) = broadcast::channel(64);
@@ -205,6 +215,9 @@ impl Session {
             media_provider: StdMutex::new(None),
             media_command_handler: StdMutex::new(None),
             capabilities,
+            node,
+            secrets,
+            vault_registry: StdMutex::new(std::collections::HashMap::new()),
             executor: Handle::current(),
         }))
     }
@@ -288,6 +301,31 @@ impl Session {
             }
             let _ = stream.finish();
         });
+    }
+
+    pub(crate) fn node(&self) -> &Arc<IrohNode> {
+        &self.node
+    }
+
+    pub(crate) fn secrets(&self) -> &Arc<dyn SecretStore> {
+        &self.secrets
+    }
+
+    pub(crate) fn vault_registry(
+        &self,
+    ) -> &StdMutex<std::collections::HashMap<String, ReplicaVault>> {
+        &self.vault_registry
+    }
+
+    pub(crate) fn device_info_of(&self, endpoint_id: EndpointId) -> Option<DeviceInfo> {
+        if endpoint_id == self.endpoint.id() {
+            return Some(self.device_info.clone());
+        }
+        self.devices.device_info(endpoint_id)
+    }
+
+    pub(crate) fn devices_contains(&self, endpoint_id: EndpointId) -> bool {
+        self.devices.contains(endpoint_id)
     }
 
     pub(crate) fn executor(&self) -> &Handle {
@@ -1447,6 +1485,10 @@ impl Session {
                 };
                 if connection.alpn() == iroh_blobs::ALPN {
                     session.files.serve(connection).await;
+                } else if connection.alpn() == VAULT_ALPN {
+                    accept_vault_grant(session, connection).await;
+                } else if matches!(connection.alpn(), a if a == iroh_docs::ALPN || a == iroh_gossip::ALPN) {
+                    let _ = session.node.protocols().accept(connection).await;
                 } else {
                     session.route_connection(connection).await;
                 }
@@ -1910,6 +1952,7 @@ impl Session {
 
     async fn close(&self) {
         self.devices.close_all();
+        let _ = self.node.shutdown().await;
         let _ = self.files.shutdown().await;
         self.endpoint.close().await;
     }
@@ -1997,9 +2040,12 @@ pub(crate) struct MistRuntime {
     clipboard: Arc<dyn Clipboard>,
     media_service: Arc<dyn crate::Media>,
     files: Arc<dyn FileTransfer>,
+    vaults: Arc<dyn Vaults>,
+    vault_resolver: Arc<dyn crate::VaultResolver>,
 }
 
 impl MistRuntime {
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn from_endpoint(
         endpoint: Endpoint,
         device_info: &DeviceInfo,
@@ -2008,7 +2054,12 @@ impl MistRuntime {
         blob_directory: std::path::PathBuf,
         files: Arc<dyn BlobStore>,
         file_inbox_directory: Option<std::path::PathBuf>,
+        node: Arc<IrohNode>,
+        secrets: Arc<dyn SecretStore>,
     ) -> Result<Arc<Self>, StoreError> {
+        let vault_resolver = Arc::new(crate::vault_resolver::SqliteVaultResolver::new(Arc::clone(
+            &store,
+        )));
         let session = Session::new(
             endpoint,
             device_info,
@@ -2017,6 +2068,8 @@ impl MistRuntime {
             blob_directory,
             files,
             file_inbox_directory,
+            node,
+            secrets,
         )?;
         session.start();
         let pairing = Arc::new(IrohPairing::new(Arc::clone(&session)));
@@ -2026,6 +2079,7 @@ impl MistRuntime {
         let files = Arc::new(crate::transfer::RuntimeFileTransfer::new(Arc::clone(
             &session,
         )));
+        let vaults = Arc::new(IrohVaults::new(Arc::clone(&session)));
         let devices = Arc::new(RuntimeDeviceManager::new(Arc::clone(&session)));
         let capabilities = Arc::new(IrohCapabilities::new(Arc::clone(&session)));
         Ok(Arc::new(Self {
@@ -2037,6 +2091,8 @@ impl MistRuntime {
             clipboard,
             media_service,
             files,
+            vaults,
+            vault_resolver,
         }))
     }
 
@@ -2116,6 +2172,14 @@ impl MistApp for MistRuntime {
 
     fn files(&self) -> Arc<dyn FileTransfer> {
         Arc::clone(&self.files)
+    }
+
+    fn vaults(&self) -> Arc<dyn Vaults> {
+        Arc::clone(&self.vaults)
+    }
+
+    fn vault_resolver(&self) -> Arc<dyn crate::VaultResolver> {
+        Arc::clone(&self.vault_resolver)
     }
 
     async fn shutdown(&self) {

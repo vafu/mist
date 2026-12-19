@@ -330,7 +330,7 @@ async fn main() {
 
 async fn run() -> Result<(), Box<dyn Error + Send + Sync>> {
     let mpris = MprisMedia::new().await.ok();
-    let mut factory = MistFactory::new(state_directory()?, local_device_info())?;
+    let mut factory = MistFactory::new(state_directory()?, local_device_info())?.platform_secrets();
     if let Some(mpris) = mpris.as_ref() {
         factory = factory.media(mpris.clone());
     }

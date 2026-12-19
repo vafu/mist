@@ -5,6 +5,7 @@ use async_trait::async_trait;
 
 use crate::{
     Capabilities, Clipboard, DeviceManager, FileTransfer, Media, NotificationChannel, Pairing,
+    VaultResolver, Vaults,
 };
 
 /// Root application contract for one running Mist instance.
@@ -37,6 +38,12 @@ pub trait MistApp: Send + Sync + Debug {
 
     /// Returns the file transfer service.
     fn files(&self) -> Arc<dyn FileTransfer>;
+
+    /// Returns the encrypted vault service.
+    fn vaults(&self) -> Arc<dyn Vaults>;
+
+    /// Returns the local vault directory resolver.
+    fn vault_resolver(&self) -> Arc<dyn VaultResolver>;
 
     /// Closes active sessions and the local endpoint.
     async fn shutdown(&self);

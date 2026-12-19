@@ -11,6 +11,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         "proto/mist/v1/media.proto",
         "proto/mist/v1/transfer.proto",
         "proto/mist/v1/control.proto",
+        "proto/mist/v1/vault.proto",
     ];
 
     let mut config = prost_build::Config::new();

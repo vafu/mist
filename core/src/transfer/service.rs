@@ -38,13 +38,17 @@ impl IrohBlobStore {
             .map_err(|error| TransferError::Storage {
                 reason: error.to_string(),
             })?;
-        let downloader = Downloader::builder(store.as_ref(), endpoint).build();
+        let downloader = Downloader::new(store.as_ref(), endpoint);
         Ok(Self {
             store,
             downloader,
             authorization,
             endpoint_addr: endpoint.addr(),
         })
+    }
+
+    pub(crate) fn store(&self) -> iroh_blobs::api::Store {
+        self.store.clone().into()
     }
 
     pub(crate) fn authorize(&self, endpoint_id: EndpointId, hash: Hash) {

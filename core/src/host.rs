@@ -87,7 +87,8 @@ impl MistFactory {
                 .state_store(store)
                 .blob_directory(storage_directory.as_ref().join("clipboard"))
                 .file_store_directory(storage_directory.as_ref().join("files"))
-                .file_inbox_directory(default_inbox_directory()),
+                .file_inbox_directory(default_inbox_directory())
+                .docs_directory(storage_directory.as_ref().join("docs")),
             media: None,
             media_handler: None,
         })
@@ -111,6 +112,14 @@ impl MistFactory {
     #[must_use]
     pub fn local_only(mut self) -> Self {
         self.builder = self.builder.local_only();
+        self
+    }
+
+    /// Uses the platform OS keystore for device and vault secrets, falling back
+    /// to the `SQLite` secrets table when the OS store is unavailable.
+    #[must_use]
+    pub fn platform_secrets(mut self) -> Self {
+        self.builder = self.builder.platform_secrets();
         self
     }
 

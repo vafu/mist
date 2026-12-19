@@ -12,6 +12,7 @@ mod media;
 mod notification;
 mod pairing;
 mod transfer;
+mod vault;
 
 pub use app::MistApp;
 pub use capability::{
@@ -41,5 +42,6 @@ pub use transfer::{
     FileInboxStream, FileOffer, FileOfferStream, FileShare, FileTransfer, ReceivedFile,
     TransferError,
 };
+pub use vault::{Vault, VaultAccess, VaultError, VaultMember, VaultResolver, Vaults};
 
 uniffi::setup_scaffolding!();

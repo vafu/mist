@@ -1,5 +1,5 @@
 use std::net::SocketAddr;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use std::sync::{Mutex, PoisonError};
 
@@ -7,12 +7,13 @@ use iroh::{EndpointId, RelayUrl, TransportAddr};
 use iroh_base::CustomAddr;
 use mist_app_contract::{
     Capability, CapabilityDirection, CapabilityState, DeviceClass, DeviceInfo, Platform,
+    VaultAccess,
 };
 use rusqlite::{Connection, OptionalExtension, params};
 
 use super::{
     AddressSource, StateStore, StoreError, StoredCapabilityPreference, StoredDevice,
-    StoredPeerCapabilityPreferences, StoredPeerCapabilitySnapshot,
+    StoredPeerCapabilityPreferences, StoredPeerCapabilitySnapshot, StoredVault, StoredVaultMember,
 };
 
 #[derive(Debug)]
@@ -67,6 +68,26 @@ impl SqliteStateStore {
                  peer_inbound INTEGER NOT NULL CHECK (peer_inbound IN (0, 1)),
                  snapshot_seen INTEGER NOT NULL CHECK (snapshot_seen IN (0, 1)) DEFAULT 0,
                  PRIMARY KEY(endpoint_id, capability)
+             );
+             CREATE TABLE IF NOT EXISTS secrets (
+                 key TEXT PRIMARY KEY NOT NULL,
+                 value BLOB NOT NULL
+             );
+             CREATE TABLE IF NOT EXISTS vaults (
+                 vault_id TEXT PRIMARY KEY NOT NULL,
+                 name TEXT NOT NULL,
+                 access INTEGER NOT NULL CHECK (access IN (0, 1))
+             );
+             CREATE TABLE IF NOT EXISTS vault_members (
+                 vault_id TEXT NOT NULL REFERENCES vaults(vault_id) ON DELETE CASCADE,
+                 endpoint_id TEXT NOT NULL,
+                 access INTEGER NOT NULL CHECK (access IN (0, 1)),
+                 granted INTEGER NOT NULL CHECK (granted IN (0, 1)),
+                 PRIMARY KEY(vault_id, endpoint_id)
+             );
+             CREATE TABLE IF NOT EXISTS vault_locations (
+                 vault_id TEXT PRIMARY KEY NOT NULL REFERENCES vaults(vault_id) ON DELETE CASCADE,
+                 path TEXT NOT NULL UNIQUE
              );",
         )?;
         Ok(Self {
@@ -117,6 +138,197 @@ impl StateStore for SqliteStateStore {
                 "another identity already exists".into(),
             ));
         }
+        Ok(())
+    }
+
+    fn delete_identity(&self) -> Result<(), StoreError> {
+        self.connection()
+            .execute("DELETE FROM local_identity WHERE singleton = 1", [])?;
+        Ok(())
+    }
+
+    fn load_secret(&self, key: &str) -> Result<Option<Vec<u8>>, StoreError> {
+        Ok(self
+            .connection()
+            .query_row("SELECT value FROM secrets WHERE key = ?1", [key], |row| {
+                row.get::<_, Vec<u8>>(0)
+            })
+            .optional()?)
+    }
+
+    fn save_secret(&self, key: &str, value: &[u8]) -> Result<(), StoreError> {
+        self.connection().execute(
+            "INSERT INTO secrets(key, value) VALUES (?1, ?2)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            params![key, value],
+        )?;
+        Ok(())
+    }
+
+    fn delete_secret(&self, key: &str) -> Result<(), StoreError> {
+        self.connection()
+            .execute("DELETE FROM secrets WHERE key = ?1", [key])?;
+        Ok(())
+    }
+
+    fn load_vaults(&self) -> Result<Vec<StoredVault>, StoreError> {
+        let connection = self.connection();
+        let mut statement =
+            connection.prepare("SELECT vault_id, name, access FROM vaults ORDER BY vault_id")?;
+        let rows = statement.query_map([], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, i64>(2)?,
+            ))
+        })?;
+        rows.map(|row| {
+            let (vault_id, name, access) = row?;
+            let access = decode_vault_access(access).ok_or_else(|| StoreError::CorruptVault {
+                vault_id: vault_id.clone(),
+                reason: format!("unknown vault access {access}"),
+            })?;
+            Ok(StoredVault {
+                vault_id,
+                name,
+                access,
+            })
+        })
+        .collect()
+    }
+
+    fn load_vault(&self, vault_id: &str) -> Result<Option<StoredVault>, StoreError> {
+        let row = self
+            .connection()
+            .query_row(
+                "SELECT vault_id, name, access FROM vaults WHERE vault_id = ?1",
+                [vault_id],
+                |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, i64>(2)?,
+                    ))
+                },
+            )
+            .optional()?;
+        row.map(|(vault_id, name, access)| {
+            let access = decode_vault_access(access).ok_or_else(|| StoreError::CorruptVault {
+                vault_id: vault_id.clone(),
+                reason: format!("unknown vault access {access}"),
+            })?;
+            Ok(StoredVault {
+                vault_id,
+                name,
+                access,
+            })
+        })
+        .transpose()
+    }
+
+    fn upsert_vault(&self, vault: &StoredVault) -> Result<(), StoreError> {
+        self.connection().execute(
+            "INSERT INTO vaults(vault_id, name, access) VALUES (?1, ?2, ?3)
+             ON CONFLICT(vault_id) DO UPDATE SET
+                 name = excluded.name,
+                 access = excluded.access",
+            params![
+                vault.vault_id,
+                vault.name,
+                encode_vault_access(vault.access),
+            ],
+        )?;
+        Ok(())
+    }
+
+    fn load_vault_members(&self, vault_id: &str) -> Result<Vec<StoredVaultMember>, StoreError> {
+        let connection = self.connection();
+        let mut statement = connection.prepare(
+            "SELECT endpoint_id, access, granted FROM vault_members
+             WHERE vault_id = ?1 ORDER BY endpoint_id",
+        )?;
+        let rows = statement.query_map([vault_id], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, i64>(1)?,
+                row.get::<_, bool>(2)?,
+            ))
+        })?;
+        rows.map(|row| {
+            let (endpoint_id, access, granted) = row?;
+            let endpoint_id =
+                EndpointId::from_str(&endpoint_id).map_err(|error| StoreError::CorruptVault {
+                    vault_id: vault_id.to_owned(),
+                    reason: format!("invalid member endpoint {endpoint_id}: {error}"),
+                })?;
+            let access = decode_vault_access(access).ok_or_else(|| StoreError::CorruptVault {
+                vault_id: vault_id.to_owned(),
+                reason: format!("unknown member access {access}"),
+            })?;
+            Ok(StoredVaultMember {
+                vault_id: vault_id.to_owned(),
+                endpoint_id,
+                access,
+                granted,
+            })
+        })
+        .collect()
+    }
+
+    fn upsert_vault_member(&self, member: &StoredVaultMember) -> Result<(), StoreError> {
+        self.connection().execute(
+            "INSERT INTO vault_members(vault_id, endpoint_id, access, granted)
+             VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT(vault_id, endpoint_id) DO UPDATE SET
+                 access = excluded.access,
+                 granted = excluded.granted",
+            params![
+                member.vault_id,
+                member.endpoint_id.to_string(),
+                encode_vault_access(member.access),
+                member.granted,
+            ],
+        )?;
+        Ok(())
+    }
+
+    fn load_vault_location(&self, vault_id: &str) -> Result<Option<PathBuf>, StoreError> {
+        let path = self
+            .connection()
+            .query_row(
+                "SELECT path FROM vault_locations WHERE vault_id = ?1",
+                [vault_id],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()?;
+        Ok(path.map(PathBuf::from))
+    }
+
+    fn vault_id_for_location(&self, path: &Path) -> Result<Option<String>, StoreError> {
+        Ok(self
+            .connection()
+            .query_row(
+                "SELECT vault_id FROM vault_locations WHERE path = ?1",
+                [path.to_string_lossy()],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()?)
+    }
+
+    fn set_vault_location(&self, vault_id: &str, path: &Path) -> Result<(), StoreError> {
+        self.connection().execute(
+            "INSERT INTO vault_locations(vault_id, path) VALUES (?1, ?2)
+             ON CONFLICT(vault_id) DO UPDATE SET path = excluded.path",
+            params![vault_id, path.to_string_lossy()],
+        )?;
+        Ok(())
+    }
+
+    fn remove_vault_location(&self, vault_id: &str) -> Result<(), StoreError> {
+        self.connection().execute(
+            "DELETE FROM vault_locations WHERE vault_id = ?1",
+            [vault_id],
+        )?;
         Ok(())
     }
 
@@ -470,6 +682,21 @@ impl StateStore for SqliteStateStore {
         transaction.commit()?;
         Ok(())
     }
+}
+
+fn encode_vault_access(access: VaultAccess) -> i64 {
+    match access {
+        VaultAccess::Read => 0,
+        VaultAccess::Write => 1,
+    }
+}
+
+fn decode_vault_access(value: i64) -> Option<VaultAccess> {
+    Some(match value {
+        0 => VaultAccess::Read,
+        1 => VaultAccess::Write,
+        _ => return None,
+    })
 }
 
 fn encode_class(class: DeviceClass) -> i64 {

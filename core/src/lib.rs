@@ -12,8 +12,11 @@ mod notification;
 mod pairing;
 mod protocol;
 mod runtime;
+mod secrets;
 mod storage;
 mod transfer;
+mod vault;
+mod vault_resolver;
 
 pub mod host;
 
@@ -27,9 +30,13 @@ pub(crate) use mist_app_contract::{
     MediaOrigin, MediaPlayer, MistApp, Notification, NotificationAction, NotificationChannel,
     NotificationError, NotificationImage, NotificationKind, Pairing, PeerCapabilities, Platform,
     PlaybackStatus, ReceivedClipboard, ReceivedFile, ReceivedNotification, TransferError,
+    VaultResolver, Vaults,
 };
 
 /// Iroh application protocol negotiated by every Mist connection.
 pub(crate) const MIST_ALPN: &[u8] = b"mist/1";
+
+/// Dedicated ALPN for vault key and membership grants between paired devices.
+pub(crate) const VAULT_ALPN: &[u8] = b"mist/vault/1";
 
 uniffi::setup_scaffolding!();
