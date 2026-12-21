@@ -17,10 +17,11 @@ import android.util.Log
 import io.github.vafu.mist.android.R
 import io.github.vafu.mist.ext.clipboard.ClipboardContent
 import io.github.vafu.mist.ext.clipboard.Clipboard
-import io.github.vafu.mist.connect.DeviceClass
-import io.github.vafu.mist.connect.DeviceInfo
-import io.github.vafu.mist.connect.DeviceManager
-import io.github.vafu.mist.connect.DeviceStatus
+import io.github.vafu.mist.sdk.AppConfig
+import io.github.vafu.mist.sdk.DeviceClass
+import io.github.vafu.mist.sdk.DeviceInfo
+import io.github.vafu.mist.sdk.DeviceManager
+import io.github.vafu.mist.sdk.DeviceStatus
 import io.github.vafu.mist.ext.files.FileTransfer
 import io.github.vafu.mist.ext.media.Media
 import io.github.vafu.mist.ext.media.MediaCommandHandler
@@ -28,9 +29,9 @@ import io.github.vafu.mist.ext.notifications.Notification
 import io.github.vafu.mist.ext.notifications.NotificationImage
 import io.github.vafu.mist.ext.notifications.NotificationKind
 import io.github.vafu.mist.ext.notifications.NotificationChannel as MistNotificationChannel
-import io.github.vafu.mist.connect.Pairing
-import io.github.vafu.mist.connect.PairingOffer
-import io.github.vafu.mist.connect.Platform
+import io.github.vafu.mist.sdk.Pairing
+import io.github.vafu.mist.sdk.PairingOffer
+import io.github.vafu.mist.sdk.Platform
 import io.github.vafu.mist.connect.MistConnect
 import io.github.vafu.mist.connect.createMistConnectWithMedia
 import java.io.File
@@ -52,7 +53,7 @@ public class MistRuntimeService : Service() {
     private var currentSnapshot: Bundle = stateBundle()
 
     @Volatile
-    private var managedDevices: List<io.github.vafu.mist.connect.ManagedDevice> = emptyList()
+    private var managedDevices: List<io.github.vafu.mist.sdk.ManagedDevice> = emptyList()
 
     @Volatile
     private var foregroundStarted: Boolean = false
@@ -370,9 +371,14 @@ public class MistRuntimeService : Service() {
     }
 
     private suspend fun startRuntime() {
+        val appConfig = AppConfig(
+            appId = "io.github.vafu.mist",
+            secretNamespace = "io.github.vafu.mist",
+            stateDirectory = filesDir.resolve("mist").absolutePath,
+        )
         runCatching {
             createMistConnectWithMedia(
-                filesDir.resolve("mist").absolutePath,
+                appConfig,
                 DeviceInfo(
                     displayName = Build.MODEL,
                     deviceClass = DeviceClass.PHONE,
@@ -782,7 +788,6 @@ public class MistRuntimeService : Service() {
         currentSnapshot = stateBundle(
             runtime.endpointId(),
             managed,
-            capabilities = capabilities,
         )
         notifyCallbacks()
         refreshForegroundNotification()
@@ -1007,7 +1012,7 @@ internal const val KEY_CLIPBOARD_SHA256: String = "clipboard_sha256"
 
 private fun stateBundle(
     endpointId: String = "",
-    devices: List<io.github.vafu.mist.connect.ManagedDevice> = emptyList(),
+    devices: List<io.github.vafu.mist.sdk.ManagedDevice> = emptyList(),
     startupError: String? = null,
 ): Bundle = Bundle().apply {
     putBoolean(KEY_READY, endpointId.isNotEmpty())

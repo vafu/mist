@@ -54,3 +54,19 @@ Migration checklist:
 7. [x] Build and test workspace (default + ffi feature builds), run tests.
 8. [x] Move blob store into `mist-ext-blobs` and the replica node into `mist-ext-vault`; core exposes only
    generic protocol ALPN registration and `MistFactory::extension(...)` composition.
+
+## AppConfig, secrets, and runtime ownership (2026-12-21)
+
+- Every embedding application supplies `mist_sdk::AppConfig { app_id,
+  secret_namespace, state_directory }` to `MistFactory::new`; library code has
+  no hardcoded application/state/keyring defaults.
+- `SecretStore` is part of the SDK contract (`mist_sdk::SecretStore`). Embedders
+  can inject one via `MistFactory::secrets(Arc<dyn SecretStore>)`; Linux uses the
+  platform OS store (`MistFactory::platform_secrets()`) under
+  `AppConfig.secret_namespace` with SQLite fallback; the identity is loaded,
+  migrated, or generated through the selected store.
+- `mist-sdk::executor` was removed. The SDK owns no process-global Tokio
+  runtime; the runtime captures the executor handle of the async context that
+  binds it. FFI async exports await directly and use UniFFI's Tokio compat
+  runtime.
+- Extension composition and descriptors continue to live outside core.

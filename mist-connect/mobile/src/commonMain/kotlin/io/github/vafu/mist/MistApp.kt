@@ -51,9 +51,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import io.github.vafu.mist.connect.ConnectionTransport
-import io.github.vafu.mist.connect.DeviceStatus
-import io.github.vafu.mist.connect.ManagedDevice
+import io.github.vafu.mist.sdk.ConnectionTransport
+import io.github.vafu.mist.sdk.DeviceStatus
+import io.github.vafu.mist.sdk.ManagedDevice
 import io.github.vafu.mist.ui.AppMark
 import io.github.vafu.mist.ui.CameraIcon
 import io.github.vafu.mist.ui.CheckIcon

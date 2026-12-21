@@ -19,6 +19,7 @@ val coreDirectory = repositoryRoot.dir("core")
 val sdkDirectory = coreDirectory.dir("mist-sdk")
 val ffiDirectory = repositoryRoot.dir("mist-connect/ffi")
 val uniffiConfig = layout.projectDirectory.file("uniffi.toml")
+val sdkUniffiConfig = layout.projectDirectory.file("uniffi-sdk.toml")
 val notificationsUniffiConfig = layout.projectDirectory.file("uniffi-notifications.toml")
 val clipboardUniffiConfig = layout.projectDirectory.file("uniffi-clipboard.toml")
 val filesUniffiConfig = layout.projectDirectory.file("uniffi-files.toml")
@@ -78,6 +79,7 @@ val generateMistBindings by tasks.registering(Exec::class) {
     commandLine(
         bindgen.get().asFile.absolutePath,
         "--library",
+        "--crate-configs", "mist_sdk=${sdkUniffiConfig.asFile.absolutePath}",
         "--crate-configs", "mist_connect=${uniffiConfig.asFile.absolutePath}",
         "--crate-configs", "mist_ext_notifications=${notificationsUniffiConfig.asFile.absolutePath}",
         "--crate-configs", "mist_ext_clipboard=${clipboardUniffiConfig.asFile.absolutePath}",
@@ -91,6 +93,7 @@ val generateMistBindings by tasks.registering(Exec::class) {
     inputs.file(hostLibrary)
     inputs.files(
         uniffiConfig,
+        sdkUniffiConfig,
         notificationsUniffiConfig,
         clipboardUniffiConfig,
         filesUniffiConfig,

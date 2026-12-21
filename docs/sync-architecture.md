@@ -59,10 +59,10 @@ apps/mobile/android service (own process, foreground) ── Binder ── share
 - `core/src/secrets/`: `SecretStore` trait (`get`, `set`, `delete` by name),
   `SqliteSecretStore` fallback, `SecretServiceStore` (Linux Secret Service via
   `zbus-secret-service-keyring-store` on a dedicated worker thread), and
-  `FallbackSecretStore`. `MistFactory::platform_secrets(service)` opts into the
-  OS keystore under the caller-chosen service namespace (`mistd` passes
+  `FallbackSecretStore`. `MistFactory::platform_secrets()` opts into the OS
+  keystore under `AppConfig.secret_namespace` (`mistd` builds it from
   `MIST_SECRET_SERVICE`, defaulting to `io.github.vafu.mist`); tests and
-  `local_only()` use the SQLite table.
+  `local_only()` without an injected store use the SQLite table.
   Legacy `local_identity` rows are migrated into the OS store on startup.
 - `core/src/transfer/mod.rs`: `BlobStore` trait —
   `import_file`, `download(provider, hash)`, `export`, `serve`, `authorize`,

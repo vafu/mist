@@ -4,14 +4,18 @@ Mist is an Iroh-based bridge between devices and an alternative to KDE
 Connect. The shared runtime and native applications are written in Rust.
 Platform bindings reuse the same Rust-owned Iroh endpoint and connection.
 
-The bootstrap currently contains:
+The repository currently contains:
 
-- `core/app-contract`, the dependency-light public Rust/UniFFI API.
-- `core`, the private Rust runtime implementation, which owns Iroh, SQLite
-  persistence, the multi-device registry, and feature implementations.
-- `apps/cli`, the Rust `mistd` Linux daemon and its thin D-Bus client, `mist`.
-- `apps/mobile`, the shared KMP mobile application and generated UniFFI API.
-- `apps/mobile/android`, the thin Android launcher and package.
+- `core/mist-sdk`, the contract crate (platform-neutral records, traits,
+  `AppConfig`, `SecretStore`, optional UniFFI exports).
+- `core/mist-core`, the private runtime implementation (Iroh endpoint,
+  sessions, generic channels/protocols/outbox, SQLite state, secrets, pairing,
+  devices).
+- `extensions/mist-ext-*`, optional feature extensions (blobs, notifications,
+  clipboard, media, files, vault) composed by the embedding application.
+- `mist-connect/ffi`, the UniFFI facade used by mobile.
+- `mist-connect/linux`, the `mistd` Linux daemon and its thin D-Bus CLI `mist`.
+- `mist-connect/mobile`, the shared KMP mobile application and Android host.
 
 ## Build and test
 
@@ -24,12 +28,12 @@ cargo fmt --all --check
 Build the Android target and its KMP host tests with:
 
 ```sh
-cd apps/mobile
+cd mist-connect/mobile
 ./gradlew check :android:assembleDebug
 ```
 
 The mobile build consumes `../../../iroh-kmp` as an included source build and
-uses Gobley to generate Kotlin bindings from both Rust crates. Set
+uses Gobley to generate Kotlin bindings from the Rust crates. Set
 `ANDROID_HOME` when that repository does not have its own `local.properties`.
 The Android foreground service runs in a dedicated `:mist` process; the
 activity is a Binder-backed controller and does not own native state.
@@ -49,15 +53,12 @@ it is consumed, replaced, cancelled, or the runtime shuts down.
 
 The Linux D-Bus service is `io.github.vafu.Mist`, at
 `/io/github/vafu/Mist`, with interface `io.github.vafu.Mist1`. Packaging files
-for D-Bus and systemd user activation live under `apps/cli/dbus-1` and
-`apps/cli/systemd/user`. Useful commands include:
+for D-Bus and systemd user activation live under `mist-connect/linux/dbus-1`
+and `mist-connect/linux/systemd/user`. Useful commands include:
 
 ```sh
 mist status
 mist devices
-mist capabilities
-mist capability-local notifications off
-mist capability-peer <endpoint-id> clipboard outbound off
 mist select <endpoint-id>
 mist connect <endpoint-id>
 mist disconnect <endpoint-id>
@@ -77,9 +78,13 @@ channel, while remote notifications are posted through Android's native
 notification manager. Mist filters its own Android notifications to prevent
 echo loops.
 
-Rust persists the Iroh identity, trusted devices, selection state, and internal
-address records in SQLite. Linux uses `$XDG_STATE_HOME/mist` (falling back to
-`$HOME/.local/state/mist`); Android uses its app-private files directory.
+Rust persists trusted devices, selection state, address records, and extension
+KV state in SQLite below the configured `AppConfig.state_directory`; the Iroh
+device identity and extension secrets live in the configured `SecretStore`
+(SQLite fallback, Linux Secret Service, or an embedding-supplied store). Linux
+uses `$XDG_STATE_HOME/mist` (falling back to `$HOME/.local/state/mist`) and
+`MIST_SECRET_SERVICE` for the keyring namespace; Android uses its app-private
+files directory.
 
 See [the architecture notes](docs/architecture.md) for the native/KMP ownership
 boundary.

@@ -1,7 +1,7 @@
 package io.github.vafu.mist
 
 import io.github.vafu.mist.ext.clipboard.ClipboardContent
-import io.github.vafu.mist.connect.ManagedDevice
+import io.github.vafu.mist.sdk.ManagedDevice
 import kotlinx.coroutines.flow.StateFlow
 
 /** Lifecycle-neutral controller consumed by the shared mobile UI. */
