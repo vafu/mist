@@ -3,7 +3,7 @@ title: 2.5 Facade and error-classification tests
 tags:
 - kind/task
 - priority/medium
-- status/todo
+- status/done
 ---
 2.5 Scope: Tests for the facade contract and startup error classification.
 
@@ -18,3 +18,9 @@ Decisions needed:
 - D2.5c Test placement: mist-core tests vs new facade crate tests.
 
 Deliverable: passing tests.
+
+## Progress (2026-12-21)
+
+- Added facade-only consumer integration tests in `core/mist/tests/facade.rs` (local runtime construction + storage error classification).
+- Startup error classification tests live in `core/mist-core/tests/startup_errors.rs`; lifecycle tests in `core/mist-core/tests/lifecycle.rs`.
+- Verified workspace check/clippy/test clean.

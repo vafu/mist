@@ -1,9 +1,9 @@
 ---
 title: 'Mist SDK facade: runtime builder and StartupError in SDK contract'
 tags:
-- priority/medium
-- status/todo
 - kind/task
+- priority/medium
+- status/done
 ---
 Review finding 2 (mist-sdk review): runtime construction API lives in `mist-core`, not `mist-sdk`; consumers must depend on concrete core internals.
 
@@ -24,3 +24,8 @@ Plan:
 - [[tasks/coc6]]
 - [[tasks/adgg]]
 - [[tasks/qsrf]]
+
+## Progress (2026-12-21)
+
+- All subtasks 2.1–2.5 completed: `mist` facade crate, shared SDK `StartupError` classification, extension lifecycle guards/shutdown errors, FFI/Linux migration off `mist-core`, and facade/error tests.
+- Verified workspace check/clippy/test and Android `:android:compileDebugKotlin`.

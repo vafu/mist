@@ -2625,6 +2625,8 @@ version = "0.1.0"
 dependencies = [
  "mist-core",
  "mist-sdk",
+ "tempfile",
+ "tokio",
 ]
 
 [[package]]

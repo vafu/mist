@@ -14,5 +14,9 @@ path = "src/lib.rs"
 mist-core = { path = "../mist-core" }
 mist-sdk = { path = "../mist-sdk" }
 
+[dev-dependencies]
+tempfile.workspace = true
+tokio.workspace = true
+
 [lints]
 workspace = true
