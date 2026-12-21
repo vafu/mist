@@ -77,8 +77,6 @@ impl MistBuilder {
     #[must_use]
     pub fn local_only(mut self) -> Self {
         self.endpoint = self.endpoint.relay_mode(RelayMode::Disabled);
-        self.secrets = None;
-        self.platform_secrets = None;
         self
     }
 
