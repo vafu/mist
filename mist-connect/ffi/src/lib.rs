@@ -62,7 +62,7 @@ impl std::fmt::Debug for MistConnect {
     }
 }
 
-#[cfg_attr(feature = "ffi", uniffi::export)]
+#[cfg_attr(feature = "ffi", uniffi::export(async_runtime = "tokio"))]
 impl MistConnect {
     /// Returns the stable local Iroh endpoint identity.
     #[must_use]
@@ -124,7 +124,7 @@ impl MistConnect {
     }
 }
 
-fn compose(
+async fn compose(
     storage: &std::path::Path,
     factory: MistFactory,
     handler: Option<Arc<dyn MediaCommandHandler>>,
@@ -153,7 +153,7 @@ fn compose(
         .extension(Arc::clone(&files_ext) as Arc<dyn mist_sdk::Extension>)
         .extension(Arc::clone(&media_ext) as Arc<dyn mist_sdk::Extension>)
         .extension(Arc::clone(&vault_ext) as Arc<dyn mist_sdk::Extension>);
-    let runtime = futures_block_on(factory.create())?;
+    let runtime = factory.create().await?;
     Ok(Arc::new(MistConnect {
         runtime,
         notifications,
@@ -171,38 +171,20 @@ fn compose(
     }))
 }
 
-fn shared_runtime() -> &'static tokio::runtime::Runtime {
-    static RUNTIME: std::sync::OnceLock<tokio::runtime::Runtime> = std::sync::OnceLock::new();
-    RUNTIME.get_or_init(|| {
-        tokio::runtime::Builder::new_multi_thread()
-            .enable_all()
-            .build()
-            .expect("failed to build the Mist shared runtime")
-    })
-}
-
-fn futures_block_on<F: std::future::Future>(future: F) -> F::Output {
-    match tokio::runtime::Handle::try_current() {
-        Ok(handle) => handle.block_on(future),
-        Err(_) => shared_runtime().block_on(future),
-    }
-}
-
 /// Creates the default composed runtime.
 ///
 /// # Errors
 ///
 /// Returns an error when the native executor, persistent state, or Iroh
 /// endpoint cannot initialize.
-#[cfg_attr(feature = "ffi", uniffi::export)]
-#[allow(clippy::unused_async)]
+#[cfg_attr(feature = "ffi", uniffi::export(async_runtime = "tokio"))]
 pub async fn create_mist_connect(
     config: AppConfig,
     device_info: DeviceInfo,
 ) -> Result<Arc<MistConnect>, StartupError> {
     let storage = PathBuf::from(&config.state_directory);
     let factory = MistFactory::new(config, device_info)?;
-    compose(&storage, factory, None)
+    compose(&storage, factory, None).await
 }
 
 /// Creates the composed runtime with a media command handler attached.
@@ -211,8 +193,7 @@ pub async fn create_mist_connect(
 ///
 /// Returns an error when the native executor, persistent state, or Iroh
 /// endpoint cannot initialize.
-#[cfg_attr(feature = "ffi", uniffi::export)]
-#[allow(clippy::unused_async)]
+#[cfg_attr(feature = "ffi", uniffi::export(async_runtime = "tokio"))]
 pub async fn create_mist_connect_with_media(
     config: AppConfig,
     device_info: DeviceInfo,
@@ -220,7 +201,7 @@ pub async fn create_mist_connect_with_media(
 ) -> Result<Arc<MistConnect>, StartupError> {
     let storage = PathBuf::from(&config.state_directory);
     let factory = MistFactory::new(config, device_info)?;
-    compose(&storage, factory, Some(Arc::from(handler)))
+    compose(&storage, factory, Some(Arc::from(handler))).await
 }
 
 #[cfg(feature = "ffi")]

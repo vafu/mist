@@ -33,8 +33,7 @@ mist-ext-files = { path = "../../extensions/mist-ext-files" }
 mist-ext-media = { path = "../../extensions/mist-ext-media" }
 mist-ext-vault = { path = "../../extensions/mist-ext-vault" }
 thiserror.workspace = true
-tokio.workspace = true
-uniffi = { version = "=0.29.4", optional = true }
+uniffi = { version = "=0.29.4", optional = true, features = ["tokio"] }
 
 [lints]
 workspace = true

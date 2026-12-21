@@ -9,7 +9,6 @@
 mod channel;
 mod config;
 mod device;
-pub mod executor;
 mod extension;
 mod host;
 mod pairing;

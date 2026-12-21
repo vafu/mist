@@ -198,6 +198,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "async-compat"
+version = "0.2.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3293517e7da05b02ea72ba703bf2acc2906a53b2addf2c08fb65de7a90530891"
+dependencies = [
+ "futures-core",
+ "futures-io",
+ "once_cell",
+ "pin-project-lite",
+ "tokio",
+]
+
+[[package]]
 name = "async-executor"
 version = "1.14.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2645,7 +2658,6 @@ dependencies = [
  "mist-ext-vault",
  "mist-sdk",
  "thiserror 1.0.69",
- "tokio",
  "uniffi",
 ]
 
@@ -2786,7 +2798,6 @@ dependencies = [
  "async-trait",
  "iroh",
  "thiserror 1.0.69",
- "tokio",
  "uniffi",
 ]
 
@@ -5137,6 +5148,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2d990b553d6b9a7ee9c3ae71134674739913d52350b56152b0e613595bb5a6f"
 dependencies = [
  "anyhow",
+ "async-compat",
  "bytes",
  "once_cell",
  "static_assertions",
