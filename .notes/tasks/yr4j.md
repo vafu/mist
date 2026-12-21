@@ -3,7 +3,7 @@ title: 4.2 Blob/replica seam behind narrow trait
 tags:
 - kind/task
 - priority/medium
-- status/todo
+- status/done
 ---
 4.2 Scope: Remove BlobService::store() -> iroh_blobs::api::Store leak and abstract the blob/replica seam.
 
@@ -19,3 +19,9 @@ Decisions needed:
 - D4.2d Test seam: fake blob/replica implementation for vault tests vs integration tests on real iroh.
 
 Deliverable: vault no longer imports/uses iroh_blobs::api::Store directly; check/tests clean.
+
+## Progress (2026-12-21)
+
+- Replaced `BlobService::store() -> iroh_blobs::api::Store` with `open_replica_node(endpoint, docs_directory) -> Arc<dyn ReplicaNode>`; added the narrow `ReplicaNode` trait (`alpns`, `accept`, `create_vault`, `open_vault`, `join_vault`, `shutdown`) implemented inside `mist-ext-blobs`.
+- `mist-ext-vault` now calls the replica seam and no longer depends on `iroh-blobs`/store internals.
+- Verified workspace check/clippy/test.

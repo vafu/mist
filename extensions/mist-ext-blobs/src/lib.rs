@@ -24,6 +24,8 @@ use iroh_blobs::provider::events::{
 };
 use iroh_blobs::store::fs::FsStore;
 use iroh_blobs::{BlobFormat, Hash};
+use iroh_replica::iroh_backend::IrohNode;
+use iroh_replica::{Replica, VaultId, VaultTicket};
 use mist_sdk::{Extension, Host, HostError, ProtocolHandler};
 use thiserror::Error;
 use tokio::sync::RwLock;
@@ -87,11 +89,95 @@ pub trait BlobService: Send + Sync + Debug {
     /// Returns the Iroh blobs ticket for one hash.
     fn ticket(&self, hash: &str) -> Result<String, BlobError>;
 
-    /// Returns the underlying blob store for extensions that need it directly.
-    fn store(&self) -> Result<iroh_blobs::api::Store, BlobError>;
+    /// Opens an `iroh-replica` node over this blob store and `endpoint`.
+    ///
+    /// This is the narrow replica seam: callers get a [`ReplicaNode`] handle
+    /// without depending on `iroh_blobs` store internals.
+    async fn open_replica_node(
+        &self,
+        endpoint: iroh::Endpoint,
+        docs_directory: Option<PathBuf>,
+    ) -> Result<Arc<dyn ReplicaNode>, BlobError>;
 
     /// Stops background storage tasks.
     async fn shutdown(&self) -> Result<(), BlobError>;
+}
+
+/// Narrow replica-node contract opened over the shared blob store.
+#[async_trait]
+pub trait ReplicaNode: Send + Sync + Debug {
+    /// ALPN protocols served by this replica node.
+    fn alpns(&self) -> Vec<&'static [u8]>;
+
+    /// Serves one incoming connection for one of [`ReplicaNode::alpns`].
+    async fn accept(&self, connection: iroh::endpoint::Connection);
+
+    /// Creates a new vault namespace.
+    async fn create_vault(&self) -> Result<Arc<dyn Replica>, BlobError>;
+
+    /// Opens an existing local vault namespace.
+    async fn open_vault(&self, vault_id: VaultId) -> Result<Arc<dyn Replica>, BlobError>;
+
+    /// Joins a remote vault from a ticket.
+    async fn join_vault(&self, ticket: VaultTicket) -> Result<Arc<dyn Replica>, BlobError>;
+
+    /// Stops replica storage/protocol tasks.
+    async fn shutdown(&self) -> Result<(), BlobError>;
+}
+
+#[derive(Debug)]
+struct IrohReplicaNode {
+    node: Arc<IrohNode>,
+}
+
+#[async_trait]
+impl ReplicaNode for IrohReplicaNode {
+    fn alpns(&self) -> Vec<&'static [u8]> {
+        IrohNode::alpns().to_vec()
+    }
+
+    async fn accept(&self, connection: iroh::endpoint::Connection) {
+        let _ = self.node.protocols().accept(connection).await;
+    }
+
+    async fn create_vault(&self) -> Result<Arc<dyn Replica>, BlobError> {
+        self.node
+            .create_vault()
+            .await
+            .map(|replica| Arc::new(replica) as Arc<dyn Replica>)
+            .map_err(|error| BlobError::Storage {
+                reason: error.to_string(),
+            })
+    }
+
+    async fn open_vault(&self, vault_id: VaultId) -> Result<Arc<dyn Replica>, BlobError> {
+        self.node
+            .open_vault(&vault_id)
+            .await
+            .map(|replica| Arc::new(replica) as Arc<dyn Replica>)
+            .map_err(|error| BlobError::Storage {
+                reason: error.to_string(),
+            })
+    }
+
+    async fn join_vault(&self, ticket: VaultTicket) -> Result<Arc<dyn Replica>, BlobError> {
+        self.node
+            .join_vault(&ticket)
+            .await
+            .map(|replica| Arc::new(replica) as Arc<dyn Replica>)
+            .map_err(|error| BlobError::Storage {
+                reason: error.to_string(),
+            })
+    }
+
+    async fn shutdown(&self) -> Result<(), BlobError> {
+        self.node
+            .shutdown()
+            .await
+            .map_err(|error| BlobError::Storage {
+                reason: error.to_string(),
+            })
+    }
 }
 
 /// Hashes offered to one peer.
@@ -359,14 +445,21 @@ impl BlobService for BlobsService {
         )
     }
 
-    fn store(&self) -> Result<iroh_blobs::api::Store, BlobError> {
-        let loaded = self
-            .loaded
-            .try_read()
-            .ok()
-            .and_then(|loaded| loaded.as_ref().map(|loaded| loaded.store.clone()))
-            .ok_or(BlobError::NotAttached)?;
-        Ok(loaded.into())
+    async fn open_replica_node(
+        &self,
+        endpoint: iroh::Endpoint,
+        docs_directory: Option<PathBuf>,
+    ) -> Result<Arc<dyn ReplicaNode>, BlobError> {
+        let loaded = self.loaded().await?;
+        let store: iroh_blobs::api::Store = loaded.store.clone().into();
+        let node = IrohNode::new(endpoint, store, docs_directory)
+            .await
+            .map_err(|error| BlobError::Storage {
+                reason: format!("failed to open replica node: {error}"),
+            })?;
+        Ok(Arc::new(IrohReplicaNode {
+            node: Arc::new(node),
+        }))
     }
 
     async fn shutdown(&self) -> Result<(), BlobError> {

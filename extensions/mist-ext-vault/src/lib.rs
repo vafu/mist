@@ -14,10 +14,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 use async_trait::async_trait;
 use iroh_replica::crypto::VaultKey;
 use iroh_replica::iroh_backend::IrohNode;
-use iroh_replica::{
-    Replica, Vault as ReplicaVault, VaultAccess as ReplicaAccess, VaultId, VaultTicket,
-};
-use mist_ext_blobs::BlobService;
+use iroh_replica::{Vault as ReplicaVault, VaultAccess as ReplicaAccess, VaultId, VaultTicket};
+use mist_ext_blobs::{BlobService, ReplicaNode};
 use mist_sdk::{ChannelHandler, DeviceInfo, Extension, Host, HostError, ProtocolHandler};
 use prost::Message;
 use serde::{Deserialize, Serialize};
@@ -179,18 +177,16 @@ impl Extension for VaultExtension {
             .lock()
             .unwrap_or_else(PoisonError::into_inner) = Some(host.clone());
         let transport = host.iroh_transport();
-        let node = Arc::new(
-            IrohNode::new(
+        let node = self
+            .shared
+            .blobs
+            .open_replica_node(
                 transport.endpoint(),
-                self.shared.blobs.store().map_err(|error| {
-                    HostError::Other(format!("blob store is unavailable: {error}"))
-                })?,
                 Some(self.shared.docs_directory.clone()),
             )
             .await
-            .map_err(|error| HostError::Other(format!("failed to open replica node: {error}")))?,
-        );
-        for alpn in IrohNode::alpns() {
+            .map_err(|error| HostError::Other(error.to_string()))?;
+        for alpn in node.alpns() {
             let handler: Arc<dyn ProtocolHandler> = Arc::new(VaultProtocol {
                 node: Arc::clone(&node),
             });
@@ -225,13 +221,13 @@ impl Extension for VaultExtension {
 
 #[derive(Debug)]
 struct VaultProtocol {
-    node: Arc<IrohNode>,
+    node: Arc<dyn ReplicaNode>,
 }
 
 #[async_trait]
 impl ProtocolHandler for VaultProtocol {
     async fn handle_connection(&self, connection: iroh::endpoint::Connection) {
-        let _ = self.node.protocols().accept(connection).await;
+        self.node.accept(connection).await;
     }
 }
 
@@ -240,7 +236,7 @@ struct Shared {
     host: Mutex<Option<Arc<dyn Host>>>,
     blobs: Arc<dyn BlobService>,
     docs_directory: PathBuf,
-    node: Mutex<Option<Arc<IrohNode>>>,
+    node: Mutex<Option<Arc<dyn ReplicaNode>>>,
     registry: Mutex<HashMap<String, ReplicaVault>>,
 }
 
@@ -255,7 +251,7 @@ impl Shared {
         }
     }
 
-    fn node(&self) -> Result<Arc<IrohNode>, VaultError> {
+    fn node(&self) -> Result<Arc<dyn ReplicaNode>, VaultError> {
         self.node
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -469,7 +465,7 @@ impl Vaults for VaultService {
             .map_err(|error| VaultError::Secret {
                 reason: error.to_string(),
             })?;
-        let vault = ReplicaVault::new(Arc::new(replica), key);
+        let vault = ReplicaVault::new(replica, key);
         self.shared.registry_insert(vault_id.clone(), vault);
         let stored = StoredVault {
             vault_id: vault_id.clone(),
@@ -574,12 +570,12 @@ impl Vaults for VaultService {
         } else {
             let node = self.shared.node()?;
             let replica = node
-                .open_vault(&VaultId::new(vault_id.clone()))
+                .open_vault(VaultId::new(vault_id.clone()))
                 .await
                 .map_err(|error| VaultError::Replication {
                     reason: error.to_string(),
                 })?;
-            let vault = ReplicaVault::new(Arc::new(replica), key.clone());
+            let vault = ReplicaVault::new(replica, key.clone());
             self.shared.registry_insert(vault_id.clone(), vault.clone());
             vault
         };
@@ -727,7 +723,7 @@ impl ChannelHandler for VaultHandler {
         })?;
         let node = self.shared.node().map_err(|error| error.to_string())?;
         let replica = node
-            .join_vault(&VaultTicket::new(grant.ticket.clone()))
+            .join_vault(VaultTicket::new(grant.ticket.clone()))
             .await
             .map_err(|error| format!("failed to join vault: {error}"))?;
         if replica.vault_id().as_str() != grant.vault_id {
@@ -766,7 +762,7 @@ impl ChannelHandler for VaultHandler {
                 )
                 .map_err(|error| error.to_string())?;
         }
-        let vault = ReplicaVault::new(Arc::new(replica), key);
+        let vault = ReplicaVault::new(replica, key);
         self.shared.registry_insert(grant.vault_id.clone(), vault);
         Ok(wire::VaultFrame {
             body: Some(wire::vault_frame::Body::Ack(wire::VaultGrantAck {

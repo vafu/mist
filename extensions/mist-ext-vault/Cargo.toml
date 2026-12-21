@@ -14,7 +14,6 @@ ffi = ["dep:uniffi", "mist-sdk/ffi"]
 async-trait = "=0.1.89"
 futures-util.workspace = true
 iroh.workspace = true
-iroh-blobs.workspace = true
 iroh-docs.workspace = true
 iroh-gossip.workspace = true
 iroh-replica.workspace = true

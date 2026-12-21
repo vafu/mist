@@ -97,3 +97,10 @@ Migration checklist:
   contract with Iroh optional.
 - Iroh-native extensions (blobs, vault) call `host.iroh_transport()` for the
   endpoint and raw ALPN registration; all other extensions stay transport-free.
+
+## Blob/replica seam
+
+- `BlobService` exposes `open_replica_node(endpoint, docs_directory)` returning
+  a `dyn ReplicaNode` handle (`alpns`, `accept`, `create_vault`, `open_vault`,
+  `join_vault`, `shutdown`). The concrete `iroh_blobs::api::Store` stays private
+  to `mist-ext-blobs`; `mist-ext-vault` no longer depends on `iroh-blobs`.
