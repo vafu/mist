@@ -197,14 +197,9 @@ fn futures_block_on<F: std::future::Future>(future: F) -> F::Output {
 #[cfg_attr(feature = "ffi", uniffi::export)]
 #[allow(clippy::unused_async)]
 pub async fn create_mist_connect(
-    storage_directory: String,
+    config: AppConfig,
     device_info: DeviceInfo,
 ) -> Result<Arc<MistConnect>, StartupError> {
-    let config = AppConfig {
-        app_id: "io.github.vafu.mist".to_owned(),
-        secret_namespace: "io.github.vafu.mist".to_owned(),
-        state_directory: storage_directory,
-    };
     let storage = PathBuf::from(&config.state_directory);
     let factory = MistFactory::new(config, device_info)?;
     compose(&storage, factory, None)
@@ -219,15 +214,10 @@ pub async fn create_mist_connect(
 #[cfg_attr(feature = "ffi", uniffi::export)]
 #[allow(clippy::unused_async)]
 pub async fn create_mist_connect_with_media(
-    storage_directory: String,
+    config: AppConfig,
     device_info: DeviceInfo,
     handler: Box<dyn MediaCommandHandler>,
 ) -> Result<Arc<MistConnect>, StartupError> {
-    let config = AppConfig {
-        app_id: "io.github.vafu.mist".to_owned(),
-        secret_namespace: "io.github.vafu.mist".to_owned(),
-        state_directory: storage_directory,
-    };
     let storage = PathBuf::from(&config.state_directory);
     let factory = MistFactory::new(config, device_info)?;
     compose(&storage, factory, Some(Arc::from(handler)))

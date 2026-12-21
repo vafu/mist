@@ -26,14 +26,20 @@ fn storage_error(error: &crate::storage::StoreError) -> SecretStoreError {
 
 impl SecretStore for SqliteSecretStore {
     fn get(&self, key: &str) -> Result<Option<Vec<u8>>, SecretStoreError> {
-        self.store.load_secret(key).map_err(|error| storage_error(&error))
+        self.store
+            .load_secret(key)
+            .map_err(|error| storage_error(&error))
     }
 
     fn set(&self, key: &str, value: &[u8]) -> Result<(), SecretStoreError> {
-        self.store.save_secret(key, value).map_err(|error| storage_error(&error))
+        self.store
+            .save_secret(key, value)
+            .map_err(|error| storage_error(&error))
     }
 
     fn delete(&self, key: &str) -> Result<(), SecretStoreError> {
-        self.store.delete_secret(key).map_err(|error| storage_error(&error))
+        self.store
+            .delete_secret(key)
+            .map_err(|error| storage_error(&error))
     }
 }
