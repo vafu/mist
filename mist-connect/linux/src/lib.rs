@@ -10,10 +10,17 @@ pub use identity::{BUS_NAME, INTERFACE_NAME, OBJECT_PATH};
 
 /// Serialized D-Bus device row: endpoint ID, display name, device class,
 /// platform, status, transport, selected.
+///
+/// Rows stay positional tuples to preserve the existing `io.github.vafu.Mist1`
+/// D-Bus wire signatures used by `mist` clients; changing to named structs
+/// would be a breaking D-Bus interface revision.
 pub type DeviceRow = (String, String, String, String, String, String, bool);
 
 /// Serialized media player row: id, endpoint id, name, device name, origin,
 /// status, title, artist, album.
+///
+/// Kept positional for the same D-Bus wire-compatibility reason as
+/// [`DeviceRow`].
 pub type MediaRow = (
     String,
     String,

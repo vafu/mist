@@ -43,10 +43,17 @@ pub const FALLBACK_DISPLAY_NAME: &str = "Mist Linux";
 ///
 /// Returns an error when neither `XDG_STATE_HOME` nor `HOME` is set.
 pub fn state_directory() -> io::Result<PathBuf> {
-    if let Some(path) = env::var_os("XDG_STATE_HOME") {
+    state_directory_from(env::var_os("XDG_STATE_HOME"), env::var_os("HOME"))
+}
+
+fn state_directory_from(
+    xdg_state_home: Option<std::ffi::OsString>,
+    home: Option<std::ffi::OsString>,
+) -> io::Result<PathBuf> {
+    if let Some(path) = xdg_state_home {
         return Ok(PathBuf::from(path).join("mist"));
     }
-    let home = env::var_os("HOME").ok_or_else(|| {
+    let home = home.ok_or_else(|| {
         io::Error::new(
             io::ErrorKind::NotFound,
             "HOME is not set and XDG_STATE_HOME is unavailable",
@@ -60,7 +67,11 @@ pub fn state_directory() -> io::Result<PathBuf> {
 /// `MIST_SECRET_SERVICE` overrides [`DEFAULT_SECRET_SERVICE`].
 #[must_use]
 pub fn secret_namespace() -> String {
-    env::var("MIST_SECRET_SERVICE").unwrap_or_else(|_| DEFAULT_SECRET_SERVICE.to_owned())
+    secret_namespace_from(env::var("MIST_SECRET_SERVICE").ok())
+}
+
+fn secret_namespace_from(override_value: Option<String>) -> String {
+    override_value.unwrap_or_else(|| DEFAULT_SECRET_SERVICE.to_owned())
 }
 
 /// Builds the daemon's [`AppConfig`] from the environment.
@@ -75,4 +86,33 @@ pub fn app_config() -> io::Result<AppConfig> {
         secret_namespace: secret_namespace(),
         state_directory: state.to_string_lossy().into_owned(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn state_directory_prefers_xdg_state_home() {
+        let path =
+            state_directory_from(Some("/tmp/state".into()), Some("/home/user".into())).unwrap();
+        assert_eq!(path, PathBuf::from("/tmp/state/mist"));
+    }
+
+    #[test]
+    fn state_directory_falls_back_to_home() {
+        let path = state_directory_from(None, Some("/home/user".into())).unwrap();
+        assert_eq!(path, PathBuf::from("/home/user/.local/state/mist"));
+    }
+
+    #[test]
+    fn state_directory_requires_a_base_directory() {
+        assert!(state_directory_from(None, None).is_err());
+    }
+
+    #[test]
+    fn secret_namespace_uses_override_or_default() {
+        assert_eq!(secret_namespace_from(None), DEFAULT_SECRET_SERVICE);
+        assert_eq!(secret_namespace_from(Some("custom".to_owned())), "custom");
+    }
 }

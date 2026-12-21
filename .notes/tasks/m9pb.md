@@ -3,7 +3,7 @@ title: 3.5 Linux daemon uses shared bundle; named D-Bus row types
 tags:
 - kind/task
 - priority/medium
-- status/todo
+- status/done
 ---
 3.5 Scope: Remove duplicated composition in mistd, adopt the shared bundle, and replace positional D-Bus row tuples with named types (or document why not).
 
@@ -18,3 +18,10 @@ Decisions needed:
 - D3.5c Should Linux and FFI share the exact default bundle or support per-consumer presets (e.g., bundle::linux() vs bundle::full())?
 
 Deliverable: mistd on shared bundle + typed rows; tests/check clean.
+
+## Progress (2026-12-21)
+
+- `mistd` uses the shared `mist-bundle` full composition (state dir from `AppConfig`, files inbox `state/inbox`, MPRIS media provider when available, platform secrets enabled), preserving prior behavior.
+- D-Bus row tuples retained for wire compatibility with `io.github.vafu.Mist1` clients; documented the decision in `mist-connect/linux/src/lib.rs`.
+- Added pure-helper unit tests for Linux state-directory resolution and secret namespace defaults/overrides.
+- Verified workspace check/clippy/test.
