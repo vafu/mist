@@ -11,11 +11,11 @@ use mist_ext_media::{
 use zbus::zvariant::OwnedValue;
 use zbus::{Connection, MatchRule, MessageStream, Proxy};
 
-const MPRIS_PREFIX: &str = "org.mpris.MediaPlayer2.";
-const MPRIS_PATH: &str = "/org/mpris/MediaPlayer2";
-const MPRIS_PLAYER: &str = "org.mpris.MediaPlayer2.Player";
-const MPRIS_ROOT: &str = "org.mpris.MediaPlayer2";
-const MIST_PLAYER_NAME: &str = "org.mpris.MediaPlayer2.mist";
+use crate::identity::{
+    MPRIS_PATH, MPRIS_PLAYER_INTERFACE as MPRIS_PLAYER, MPRIS_PLAYER_NAME as MIST_PLAYER_NAME,
+    MPRIS_PREFIX, MPRIS_REMOTE_PREFIX as MIST_REMOTE_PLAYER_PREFIX,
+    MPRIS_ROOT_INTERFACE as MPRIS_ROOT,
+};
 
 /// Linux MPRIS integration.
 pub struct MprisMedia {
@@ -199,7 +199,7 @@ async fn collect_players(connection: &Connection) -> Result<Vec<LocalPlayer>, zb
         let Some(player_id) = name.strip_prefix(MPRIS_PREFIX) else {
             continue;
         };
-        if name == MIST_PLAYER_NAME || name.starts_with("org.mpris.MediaPlayer2.mist.") {
+        if name == MIST_PLAYER_NAME || name.starts_with(MIST_REMOTE_PLAYER_PREFIX) {
             continue;
         }
         if let Ok(player) = read_player(connection, player_id).await {

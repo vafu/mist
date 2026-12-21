@@ -1,5 +1,4 @@
 use std::collections::HashMap;
-use std::env;
 use std::error::Error;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -18,9 +17,9 @@ use mist_ext_notifications::{
 };
 use mist_ext_vault::VaultExtension;
 use mist_linux::clipboard::{LocalClipboardProvider, WaylandClipboard};
+use mist_linux::identity::{NOTIFICATION_APP_NAME, NOTIFICATION_ID_PREFIX, app_config};
 use mist_linux::media::{MprisMedia, MprisPublisher};
 use mist_linux::{BUS_NAME, DeviceRow, MediaRow, OBJECT_PATH, local_device_info};
-use mist_sdk::AppConfig;
 use mist_sdk::{ConnectionTransport, DeviceStatus, ManagedDevice};
 use tokio::sync::{Mutex, watch};
 use tokio::task::JoinHandle;
@@ -129,6 +128,7 @@ impl MistDbus {
     }
 }
 
+// `zbus` requires a string literal; keep in sync with `mist_linux::INTERFACE_NAME`.
 #[zbus::interface(name = "io.github.vafu.Mist1")]
 impl MistDbus {
     #[zbus(property(emits_changed_signal = "const"), name = "EndpointId")]
@@ -286,8 +286,11 @@ impl MistDbus {
             .notification_channel()
             .push(
                 Notification {
-                    id: format!("linux:{}", NOTIFICATION_ID.fetch_add(1, Ordering::Relaxed)),
-                    application: "Mist CLI".to_owned(),
+                    id: format!(
+                        "{NOTIFICATION_ID_PREFIX}{}",
+                        NOTIFICATION_ID.fetch_add(1, Ordering::Relaxed)
+                    ),
+                    application: NOTIFICATION_APP_NAME.to_owned(),
                     title: title.to_owned(),
                     body: body.to_owned(),
                     timestamp_ms: unix_millis(),
@@ -346,7 +349,8 @@ async fn main() {
 #[allow(clippy::too_many_lines)]
 async fn run() -> Result<(), Box<dyn Error + Send + Sync>> {
     let mpris = MprisMedia::new().await.ok();
-    let state = state_directory()?;
+    let config = app_config()?;
+    let state = PathBuf::from(&config.state_directory);
     let blobs_ext = BlobsExtension::new(state.join("blobs"));
     let blobs = blobs_ext.service();
     let notifications_ext =
@@ -363,11 +367,6 @@ async fn run() -> Result<(), Box<dyn Error + Send + Sync>> {
         let mpris: Arc<dyn mist_ext_media::MediaProvider> = mpris.clone();
         media_ext.attach_media(&mpris);
     }
-    let config = AppConfig {
-        app_id: "io.github.vafu.mist".to_owned(),
-        secret_namespace: secret_service_name(),
-        state_directory: state.to_string_lossy().into_owned(),
-    };
     let factory = MistFactory::new(config, local_device_info())?.platform_secrets();
     let factory = factory
         .extension(Arc::clone(&blobs_ext) as Arc<dyn mist_sdk::Extension>)
@@ -1207,7 +1206,10 @@ async fn forward_desktop_notification(
     let image = hint_image(&hints, "image-data").or_else(|| hint_image(&hints, "image_data"));
     let notification = Notification {
         id: existing_id.unwrap_or_else(|| {
-            format!("linux:{}", NOTIFICATION_ID.fetch_add(1, Ordering::Relaxed))
+            format!(
+                "{NOTIFICATION_ID_PREFIX}{}",
+                NOTIFICATION_ID.fetch_add(1, Ordering::Relaxed)
+            )
         }),
         application,
         title,
@@ -1368,20 +1370,6 @@ fn device_row(device: &ManagedDevice) -> DeviceRow {
         .to_owned(),
         device.selected,
     )
-}
-
-/// Keyring service namespace used for platform secrets; configurable via
-/// `MIST_SECRET_SERVICE` so separate Mist runtimes can keep secrets isolated.
-fn secret_service_name() -> String {
-    env::var("MIST_SECRET_SERVICE").unwrap_or_else(|_| "io.github.vafu.mist".to_owned())
-}
-
-fn state_directory() -> Result<PathBuf, Box<dyn Error + Send + Sync>> {
-    if let Some(path) = env::var_os("XDG_STATE_HOME") {
-        return Ok(PathBuf::from(path).join("mist"));
-    }
-    let home = env::var_os("HOME").ok_or("HOME is not set and XDG_STATE_HOME is unavailable")?;
-    Ok(PathBuf::from(home).join(".local/state/mist"))
 }
 
 fn unix_millis() -> i64 {

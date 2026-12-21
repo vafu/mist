@@ -13,8 +13,7 @@ use zbus::object_server::SignalEmitter;
 use zbus::zvariant::{ObjectPath, OwnedValue, Value};
 use zbus::{Connection, interface};
 
-const MPRIS_PATH: &str = "/org/mpris/MediaPlayer2";
-const MIST_PREFIX: &str = "org.mpris.MediaPlayer2.mist.";
+use crate::identity::{MPRIS_PATH, MPRIS_PLAYER_INTERFACE, MPRIS_REMOTE_PREFIX as MIST_PREFIX};
 
 /// Tracks exported MPRIS players and keeps them in sync with the runtime.
 #[derive(Debug)]
@@ -123,7 +122,7 @@ async fn emit_changed(emitter: &SignalEmitter<'static>, player: &MediaPlayer) {
     );
     let _ = zbus::fdo::Properties::properties_changed(
         emitter,
-        "org.mpris.MediaPlayer2.Player".try_into().unwrap(),
+        MPRIS_PLAYER_INTERFACE.try_into().unwrap(),
         changed,
         std::borrow::Cow::Borrowed(&[]),
     )

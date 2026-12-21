@@ -2,16 +2,11 @@
 
 pub mod clipboard;
 pub mod host;
+pub mod identity;
 pub mod media;
 
 pub use host::local_device_info;
-
-/// Well-known session bus name owned by `mistd`.
-pub const BUS_NAME: &str = "io.github.vafu.Mist";
-/// Root object exported by `mistd`.
-pub const OBJECT_PATH: &str = "/io/github/vafu/Mist";
-/// Versioned Mist D-Bus interface.
-pub const INTERFACE_NAME: &str = "io.github.vafu.Mist1";
+pub use identity::{BUS_NAME, INTERFACE_NAME, OBJECT_PATH};
 
 /// Serialized D-Bus device row: endpoint ID, display name, device class,
 /// platform, status, transport, selected.

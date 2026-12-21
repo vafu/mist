@@ -5,8 +5,9 @@ use std::fs;
 
 use mist_sdk::{DeviceClass, DeviceInfo, Platform};
 
+use crate::identity::FALLBACK_DISPLAY_NAME;
+
 const KERNEL_HOSTNAME_PATH: &str = "/proc/sys/kernel/hostname";
-const FALLBACK_DISPLAY_NAME: &str = "Mist Linux";
 
 /// Describes the local Linux installation to paired devices.
 ///
