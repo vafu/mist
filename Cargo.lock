@@ -2623,6 +2623,7 @@ dependencies = [
 name = "mist"
 version = "0.1.0"
 dependencies = [
+ "async-trait",
  "mist-core",
  "mist-sdk",
  "tempfile",
@@ -2633,6 +2634,7 @@ dependencies = [
 name = "mist-bundle"
 version = "0.1.0"
 dependencies = [
+ "async-trait",
  "mist",
  "mist-ext-blobs",
  "mist-ext-clipboard",

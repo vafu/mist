@@ -15,6 +15,7 @@ mist-core = { path = "../mist-core" }
 mist-sdk = { path = "../mist-sdk" }
 
 [dev-dependencies]
+async-trait = "=0.1.89"
 tempfile.workspace = true
 tokio.workspace = true
 

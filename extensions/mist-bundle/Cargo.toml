@@ -17,6 +17,7 @@ mist-ext-notifications = { path = "../mist-ext-notifications" }
 mist-ext-vault = { path = "../mist-ext-vault" }
 
 [dev-dependencies]
+async-trait = "=0.1.89"
 tempfile.workspace = true
 tokio.workspace = true
 

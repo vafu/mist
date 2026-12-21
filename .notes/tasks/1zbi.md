@@ -3,7 +3,7 @@ title: '3.6 Composition tests: minimal core, subsets, custom extension'
 tags:
 - kind/task
 - priority/medium
-- status/todo
+- status/done
 ---
 3.6 Scope: Tests for minimal-core runtime, selective plugin subsets, and custom extension registration through facade/FFI.
 
@@ -19,3 +19,9 @@ Decisions needed:
 - D3.6c Whether to add a uniffi-bindgen smoke check to tests.
 
 Deliverable: passing tests; documented command.
+
+## Progress (2026-12-21)
+
+- Added `mist-bundle/tests/composition.rs`: minimal core (no extensions/services), selective blobs+files subset, dependent plugin auto-includes blobs, custom extension attach/shutdown, and duplicate id/channel/protocol rejection before bind.
+- Added facade custom-extension registration test and FFI options-mapping/default-plugin unit tests; verified Android `:android:compileDebugKotlin` earlier for FFI API changes.
+- Verified workspace check/clippy/test.

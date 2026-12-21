@@ -294,5 +294,34 @@ pub fn default_plugins() -> Vec<Plugin> {
     all_plugins()
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn default_plugins_cover_every_builtin() {
+        let plugins = default_plugins();
+        assert_eq!(plugins.len(), 6);
+        assert!(plugins.contains(&Plugin::Blobs));
+        assert!(plugins.contains(&Plugin::Vaults));
+    }
+
+    #[test]
+    fn options_map_to_bundle_selection_and_inbox() {
+        let options = MistConnectOptions {
+            plugins: vec![Plugin::Files],
+            files_inbox: Some("/tmp/inbox".to_owned()),
+            platform_secrets: true,
+        };
+        let bundle = options.into_bundle_options();
+        assert!(bundle.plugins.files);
+        assert!(!bundle.plugins.vaults);
+        assert_eq!(bundle.files_inbox, Some(PathBuf::from("/tmp/inbox")));
+        assert!(bundle.platform_secrets);
+        // `files` requires blobs; bundle enables the dependency during create.
+        assert!(!bundle.plugins.blobs);
+    }
+}
+
 #[cfg(feature = "ffi")]
 uniffi::setup_scaffolding!();
