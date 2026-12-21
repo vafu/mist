@@ -3,7 +3,7 @@ title: Mist SDK plugin architecture
 tags:
 - kind/task
 - priority/medium
-- status/in-progress
+- status/done
 ---
 Turn Mist into a reusable SDK: core owns endpoint/identity, pairing, trusted devices, capabilities, session transport, and a plugin host. Existing features (notifications, clipboard, media, file transfer, vaults) become optional plugins selected at composition time. Keep Sich only as one consumer example; Android/KMP should expose SDK-like creation/plugin composition. First slice: generic plugin host + protocol/outbox dispatch + builder plugin registration + extract built-in feature plugins; preserve Mist bridge app behavior via plugin bundle; tests for minimal core and selective plugins.
 
@@ -28,3 +28,9 @@ Turn Mist into a reusable SDK: core owns endpoint/identity, pairing, trusted dev
 - Rewired `mist-connect/ffi` and `mist-connect/linux` to compose `BlobsExtension` + the five feature extensions via `MistFactory::extension(...)`.
 - Updated `docs/sdk-split.md` and marked `docs/sync-architecture.md` layout section superseded.
 - Verification: `cargo check --workspace --all-targets --offline`, `cargo clippy --workspace --all-targets --all-features`, `cargo test --workspace --all-features` all pass.
+
+## Progress (2026-12-21)
+
+- Review follow-ups completed: Mist isolation (nfmv 1.1–1.7), SDK facade (vgsf 2.1–2.5), selective composition/FFI (1f2o 3.1–3.6), and Iroh/blob-store abstraction (e8g2 4.1–4.6) are all done and tested.
+- Added `mist` facade, `mist-bundle`, feature-gated Iroh transport seam, domain-split Host, channel v2 envelope, bounded race-free outbox, extension descriptors, and Android Keystore secret store.
+- Verified: cargo fmt --check, cargo clippy -D warnings (all targets/features), cargo test --workspace (default + all features), mist-sdk --no-default-features, Android `:android:compileDebugKotlin`.
