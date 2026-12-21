@@ -7,28 +7,12 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use iroh::address_lookup::AddressLookupBuilder;
-use iroh::endpoint::transports::CustomTransport;
-use mist_sdk::{AppConfig, DeviceInfo, Extension, SecretStore};
-use thiserror::Error;
-
 pub use crate::runtime::MistRuntime;
 use crate::runtime::{MistBuilder, MistError};
 use crate::storage::{SqliteStateStore, StateStore, StoredAddressLookup};
-
-/// Failure while opening persisted state or binding the native runtime.
-#[derive(Debug, Error)]
-pub enum StartupError {
-    /// Rust's binding executor could not run the construction task.
-    #[error("failed to run the Mist native executor: {reason}")]
-    Executor { reason: String },
-    /// Persisted state could not be opened or validated.
-    #[error("failed to open Mist state: {reason}")]
-    Storage { reason: String },
-    /// Iroh could not bind the local endpoint.
-    #[error("failed to bind the Mist runtime: {reason}")]
-    Bind { reason: String },
-}
+use iroh::address_lookup::AddressLookupBuilder;
+use iroh::endpoint::transports::CustomTransport;
+use mist_sdk::{AppConfig, DeviceInfo, Extension, SecretStore, StartupError};
 
 /// Host composition builder for a persistent Mist runtime.
 ///
@@ -141,12 +125,14 @@ impl MistFactory {
     pub async fn create(self) -> Result<Arc<MistRuntime>, StartupError> {
         let runtime = self.builder.bind().await.map_err(startup_error)?;
         for extension in self.extensions {
-            runtime
-                .attach_extension(extension)
-                .await
-                .map_err(|error| StartupError::Bind {
+            let name = extension.id();
+            if let Err(error) = runtime.attach_extension(extension).await {
+                let _ = runtime.shutdown().await;
+                return Err(StartupError::Extension {
+                    name,
                     reason: error.to_string(),
-                })?;
+                });
+            }
         }
         Ok(runtime)
     }
@@ -157,13 +143,16 @@ fn startup_error(error: MistError) -> StartupError {
         MistError::Bind(error) => StartupError::Bind {
             reason: error.to_string(),
         },
+        MistError::Connect(error) => StartupError::Bind {
+            reason: error.to_string(),
+        },
+        MistError::Accept(error) => StartupError::Bind {
+            reason: error.to_string(),
+        },
         MistError::Storage(error) => StartupError::Storage {
             reason: error.to_string(),
         },
-        MistError::Secret(error) => StartupError::Storage {
-            reason: error.to_string(),
-        },
-        MistError::Connect(_) | MistError::Accept(_) => StartupError::Bind {
+        MistError::Secret(error) => StartupError::Secret {
             reason: error.to_string(),
         },
     }

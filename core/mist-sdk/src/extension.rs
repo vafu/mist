@@ -12,6 +12,12 @@ use crate::{Host, HostError};
 /// extension's service objects after [`Extension::attach`] returned.
 #[async_trait]
 pub trait Extension: Send + Sync + Debug {
+    /// Returns a stable identifier for this extension. Used for composition
+    /// validation, diagnostics, and startup error reporting.
+    fn id(&self) -> String {
+        std::any::type_name::<Self>().to_owned()
+    }
+
     /// Registers handlers and initializes extension state.
     ///
     /// # Errors

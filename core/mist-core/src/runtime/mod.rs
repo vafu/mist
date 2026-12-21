@@ -43,16 +43,16 @@ pub(crate) use builder::MistBuilder;
 #[derive(Debug, Error)]
 pub(crate) enum MistError {
     /// The local Iroh endpoint could not be bound.
-    #[error("failed to bind the Mist endpoint")]
+    #[error("failed to bind the Mist endpoint: {0}")]
     Bind(#[from] BindError),
     /// An outgoing connection could not be established.
-    #[error("failed to connect to the Mist peer")]
+    #[error("failed to connect to the Mist peer: {0}")]
     Connect(#[from] ConnectError),
     /// An incoming connection failed during its handshake.
-    #[error("failed to accept the Mist peer")]
+    #[error("failed to accept the Mist peer: {0}")]
     Accept(#[from] ConnectingError),
     /// Persisted identity, trust, or address state could not be loaded.
-    #[error("Mist state storage failed")]
+    #[error("Mist state storage failed: {0}")]
     Storage(#[from] StoreError),
     /// Device identity or extension secrets could not be read or written.
     #[error("Mist secret storage failed: {0}")]

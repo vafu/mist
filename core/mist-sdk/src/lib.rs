@@ -9,6 +9,7 @@
 mod channel;
 mod config;
 mod device;
+mod error;
 mod extension;
 mod host;
 mod pairing;
@@ -20,6 +21,7 @@ pub use device::{
     ConnectionTransport, DeviceClass, DeviceError, DeviceEvent, DeviceEventError, DeviceEventKind,
     DeviceEventStream, DeviceInfo, DeviceManager, DeviceStatus, ManagedDevice, Platform,
 };
+pub use error::{ShutdownError, StartupError};
 pub use extension::Extension;
 pub use host::{Host, HostError};
 pub use pairing::{PairedPeer, Pairing, PairingError, PairingOffer};

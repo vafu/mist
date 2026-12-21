@@ -10,30 +10,7 @@ use mist_ext_files::{FileTransfer, FilesExtension};
 use mist_ext_media::{Media, MediaCommandHandler, MediaExtension};
 use mist_ext_notifications::{NotificationChannel, NotificationsExtension};
 use mist_ext_vault::{VaultExtension, VaultResolver, Vaults};
-use mist_sdk::{AppConfig, DeviceInfo, DeviceManager, Pairing, SecretStore};
-use thiserror::Error;
-
-/// Failure while constructing a composed Mist runtime.
-#[cfg_attr(feature = "ffi", derive(uniffi::Error))]
-#[derive(Debug, Error)]
-pub enum StartupError {
-    #[error("failed to run the Mist native executor: {reason}")]
-    Executor { reason: String },
-    #[error("failed to open Mist state: {reason}")]
-    Storage { reason: String },
-    #[error("failed to bind the Mist runtime: {reason}")]
-    Bind { reason: String },
-}
-
-impl From<mist_core::host::StartupError> for StartupError {
-    fn from(error: mist_core::host::StartupError) -> Self {
-        match error {
-            mist_core::host::StartupError::Executor { reason } => Self::Executor { reason },
-            mist_core::host::StartupError::Storage { reason } => Self::Storage { reason },
-            mist_core::host::StartupError::Bind { reason } => Self::Bind { reason },
-        }
-    }
-}
+use mist_sdk::{AppConfig, DeviceInfo, DeviceManager, Pairing, SecretStore, StartupError};
 
 /// Composed Mist runtime with every default extension attached.
 #[cfg_attr(feature = "ffi", derive(uniffi::Object))]
