@@ -23,7 +23,7 @@ use tokio::runtime::Handle;
 use tokio::sync::{Mutex, broadcast, mpsc};
 
 use self::address_publisher::PublishedAddresses;
-use self::outbox::{Outbound, Outbox};
+use self::outbox::{Outbound, Outbox, OutboxError};
 use self::registry::DeviceRegistry;
 use crate::MIST_ALPN;
 use crate::channel::{ChannelRegistry, accept_channel_connection};
@@ -559,10 +559,27 @@ impl Session {
         self.devices.forget(endpoint_id)
     }
 
-    /// Queues one channel frame and flushes it immediately.
-    pub(crate) fn queue_frame(self: &Arc<Self>, endpoint_id: EndpointId, message: Outbound) {
-        self.outbox.push(endpoint_id, message);
+    /// Queues one channel frame and starts a flush when possible.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`HostError::OutboxFull`] when the endpoint queue is at its
+    /// message or byte limit.
+    pub(crate) fn queue_frame(
+        self: &Arc<Self>,
+        endpoint_id: EndpointId,
+        message: Outbound,
+    ) -> Result<(), HostError> {
+        self.outbox
+            .push(endpoint_id, message)
+            .map_err(|error| match error {
+                OutboxError::Full { reason } => HostError::OutboxFull {
+                    endpoint_id: endpoint_id.to_string(),
+                    reason,
+                },
+            })?;
         self.start_outbox_flush(endpoint_id);
+        Ok(())
     }
 
     /// Drains the endpoint's outbox in order.
@@ -572,16 +589,16 @@ impl Session {
         }
         let session = Arc::clone(self);
         self.executor.spawn(async move {
-            loop {
-                let Some(message) = session.outbox.pop(endpoint_id) else {
-                    break;
-                };
-                if let Err(_reason) = outbox::send(&session.endpoint, endpoint_id, &message).await {
-                    session.outbox.push_front(endpoint_id, message);
+            while let Some(message) = session.outbox.next(endpoint_id) {
+                if outbox::send(&session.endpoint, endpoint_id, &message)
+                    .await
+                    .is_err()
+                {
+                    session.outbox.requeue_front(endpoint_id, message);
                     break;
                 }
+                session.outbox.complete(endpoint_id, &message);
             }
-            session.outbox.end_flush(endpoint_id);
         });
     }
 

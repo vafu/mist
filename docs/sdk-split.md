@@ -128,3 +128,13 @@ Migration checklist:
   `Host::request` maps remote error envelopes to `HostError::RemoteError`
   (distinct from transport failures) and rejects malformed envelopes as
   transport errors.
+
+## Outbox bounds and flush ordering
+
+- Outbox queues are bounded per endpoint (default 256 messages and 8 MiB; bytes
+  include channel/tag metadata and in-flight messages). Overflow rejects
+  `Host::send` with `HostError::OutboxFull` rather than dropping frames.
+- Queue and flush state share one mutex, eliminating the lost-wakeup race
+  between the final pop and releasing the flush slot. Failed sends requeue at
+  the front and retry reactively on connection install or the next queued
+  frame; queues remain process-local (not persisted).

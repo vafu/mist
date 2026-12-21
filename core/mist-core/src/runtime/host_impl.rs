@@ -64,8 +64,8 @@ fn transport_error(error: impl std::fmt::Display) -> HostError {
     }
 }
 
-fn decode_response(channel: String, response: Vec<u8>) -> Result<Vec<u8>, HostError> {
-    match decode_channel_response(&response) {
+fn decode_response(channel: String, response: &[u8]) -> Result<Vec<u8>, HostError> {
+    match decode_channel_response(response) {
         Ok(ChannelResponse::Ok(payload)) => Ok(payload),
         Ok(ChannelResponse::Err(error)) => Err(HostError::RemoteError {
             channel,
@@ -125,8 +125,7 @@ impl ChannelHost for RuntimeHost {
                 payload,
                 tag,
             },
-        );
-        Ok(())
+        )
     }
 
     async fn request(
@@ -151,7 +150,7 @@ impl ChannelHost for RuntimeHost {
             .await
             .map_err(transport_error)?;
         connection.close(0u32.into(), b"request complete");
-        decode_response(channel, response)
+        decode_response(channel, &response)
     }
 
     fn cancel_pending(&self, endpoint_id: String, channel: String, tag: String) {
@@ -254,13 +253,13 @@ mod tests {
     #[test]
     fn decode_response_distinguishes_payload_and_remote_error() {
         let ok = encode_channel_response(&ChannelResponse::Ok(b"ok".to_vec()));
-        assert_eq!(decode_response("files".to_owned(), ok).unwrap(), b"ok");
+        assert_eq!(decode_response("files".to_owned(), &ok).unwrap(), b"ok");
 
         let rejected = encode_channel_response(&ChannelResponse::Err(ChannelError::new(
             ChannelErrorCode::Rejected,
             "no access",
         )));
-        match decode_response("vault".to_owned(), rejected).unwrap_err() {
+        match decode_response("vault".to_owned(), &rejected).unwrap_err() {
             HostError::RemoteError {
                 channel,
                 code,
@@ -274,7 +273,7 @@ mod tests {
         }
 
         assert!(matches!(
-            decode_response("files".to_owned(), vec![]).unwrap_err(),
+            decode_response("files".to_owned(), &[]).unwrap_err(),
             HostError::Transport { .. }
         ));
     }

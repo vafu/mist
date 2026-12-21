@@ -31,6 +31,8 @@ pub enum HostError {
         code: ChannelErrorCode,
         message: String,
     },
+    #[error("outbox for {endpoint_id} is full: {reason}")]
+    OutboxFull { endpoint_id: String, reason: String },
     #[error("storage failed: {reason}")]
     Storage { reason: String },
     #[error("secret storage failed: {reason}")]
