@@ -10,7 +10,9 @@ use mist_ext_files::{FileTransfer, FilesExtension};
 use mist_ext_media::{Media, MediaCommandHandler, MediaExtension};
 use mist_ext_notifications::{NotificationChannel, NotificationsExtension};
 use mist_ext_vault::{VaultExtension, VaultResolver, Vaults};
-use mist_sdk::{AppConfig, DeviceInfo, DeviceManager, Pairing, SecretStore, StartupError};
+use mist_sdk::{
+    AppConfig, DeviceInfo, DeviceManager, Pairing, SecretStore, ShutdownError, StartupError,
+};
 
 /// Composed Mist runtime with every default extension attached.
 #[cfg_attr(feature = "ffi", derive(uniffi::Object))]
@@ -96,8 +98,12 @@ impl MistConnect {
     }
 
     /// Closes active sessions and the local endpoint.
-    pub async fn shutdown(&self) {
-        self.runtime.shutdown().await;
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when an attached extension fails to shut down.
+    pub async fn shutdown(&self) -> Result<(), ShutdownError> {
+        self.runtime.shutdown().await
     }
 }
 

@@ -3,7 +3,7 @@ title: 2.3 Extension lifecycle guards and shutdown error reporting
 tags:
 - kind/task
 - priority/medium
-- status/todo
+- status/done
 ---
 2.3 Scope: Harden MistRuntime attach/shutdown lifecycle.
 
@@ -20,3 +20,9 @@ Decisions needed:
 - D2.3d Ordering: keep reverse attach order; confirm a failing extension shutdown still lets later extensions shut down (current behavior).
 
 Deliverable: lifecycle guards + error reporting + tests.
+
+## Progress (2026-12-21)
+
+- MistRuntime now tracks lifecycle (Running/ShuttingDown/Closed): attach after shutdown returns `HostError::Closed`, duplicate extension ids return `HostError::AlreadyAttached`, shutdown is serialized/idempotent, continues through failures, and returns `ShutdownError::Extension` with all failures.
+- FFI/Linux/test callers updated for the result-returning shutdown; added lifecycle tests covering duplicates, post-shutdown attach, idempotence, and failure collection.
+- Verified workspace check/clippy/test.

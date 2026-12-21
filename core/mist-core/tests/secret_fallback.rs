@@ -104,7 +104,7 @@ async fn failing_primary_store_falls_back_to_sqlite() {
             .unwrap(),
         Some(b"vault-secret".to_vec())
     );
-    runtime.shutdown().await;
+    runtime.shutdown().await.unwrap();
 }
 
 #[tokio::test]
@@ -121,7 +121,7 @@ async fn existing_sqlite_secrets_migrate_to_primary_and_are_deleted() {
         .host()
         .secret_set("vault-key:test".to_owned(), b"vault-secret".to_vec())
         .unwrap();
-    first.shutdown().await;
+    first.shutdown().await.unwrap();
 
     let primary = Arc::new(MemorySecretStore::default());
     let second = MistFactory::new(config(&dir), device("android"))
@@ -144,7 +144,7 @@ async fn existing_sqlite_secrets_migrate_to_primary_and_are_deleted() {
         primary.get("vault-key:test".to_owned()).unwrap(),
         Some(b"vault-secret".to_vec())
     );
-    second.shutdown().await;
+    second.shutdown().await.unwrap();
 
     // The identities were migrated out of SQLite: a fresh primary store with
     // the same state directory starts with no identity and no vault secret.
@@ -163,5 +163,5 @@ async fn existing_sqlite_secrets_migrate_to_primary_and_are_deleted() {
             .unwrap()
             .is_none()
     );
-    third.shutdown().await;
+    third.shutdown().await.unwrap();
 }

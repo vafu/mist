@@ -141,6 +141,6 @@ async fn injected_stores_isolate_identities_state_and_secrets() {
         Some(b"from-b".to_vec())
     );
 
-    runtime_a.shutdown().await;
-    runtime_b.shutdown().await;
+    runtime_a.shutdown().await.unwrap();
+    runtime_b.shutdown().await.unwrap();
 }

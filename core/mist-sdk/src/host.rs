@@ -23,6 +23,8 @@ pub enum HostError {
     Transport { reason: String },
     #[error("the Mist runtime is closed")]
     Closed,
+    #[error("extension {name} is already attached")]
+    AlreadyAttached { name: String },
     #[error("storage failed: {reason}")]
     Storage { reason: String },
     #[error("secret storage failed: {reason}")]

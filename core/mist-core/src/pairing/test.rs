@@ -58,8 +58,8 @@ async fn offer_establishes_the_runtime_connection() {
         acceptor.endpoint().id()
     );
 
-    initiator.shutdown().await;
-    acceptor.shutdown().await;
+    initiator.shutdown().await.unwrap();
+    acceptor.shutdown().await.unwrap();
 }
 
 #[tokio::test]
@@ -79,7 +79,7 @@ async fn malformed_offer_is_rejected_without_connecting() {
 
     assert!(matches!(error, PairingError::InvalidOffer { .. }));
     assert!(runtime.connection().is_none());
-    runtime.shutdown().await;
+    runtime.shutdown().await.unwrap();
 }
 
 #[tokio::test]
@@ -135,9 +135,9 @@ async fn invalid_token_is_rejected_without_consuming_the_offer() {
     assert_eq!(accepted.device, device("initiator"));
     assert_eq!(invited.device, device("acceptor"));
 
-    initiator.shutdown().await;
-    unauthorized.shutdown().await;
-    acceptor.shutdown().await;
+    initiator.shutdown().await.unwrap();
+    unauthorized.shutdown().await.unwrap();
+    acceptor.shutdown().await.unwrap();
 }
 
 #[tokio::test]
@@ -151,7 +151,7 @@ async fn waiting_requires_an_active_offer() {
     let error = runtime.pairing().wait_for_peer().await.unwrap_err();
 
     assert!(matches!(error, PairingError::NoPendingOffer));
-    runtime.shutdown().await;
+    runtime.shutdown().await.unwrap();
 }
 
 #[tokio::test]
@@ -173,7 +173,7 @@ async fn cancelling_the_offer_wakes_the_waiter() {
 
     let error = waiting.await.unwrap().unwrap_err();
     assert!(matches!(error, PairingError::Cancelled));
-    runtime.shutdown().await;
+    runtime.shutdown().await.unwrap();
 }
 
 #[tokio::test]
@@ -219,9 +219,9 @@ async fn stalled_handshake_does_not_block_an_authorized_peer() {
     assert_eq!(invited.device, device("acceptor"));
 
     stalled_connection.close(0_u32.into(), b"test complete");
-    initiator.shutdown().await;
-    stalled_peer.shutdown().await;
-    acceptor.shutdown().await;
+    initiator.shutdown().await.unwrap();
+    stalled_peer.shutdown().await.unwrap();
+    acceptor.shutdown().await.unwrap();
 }
 
 #[test]

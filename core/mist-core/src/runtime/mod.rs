@@ -16,7 +16,7 @@ use iroh::endpoint::{
 use iroh::{Endpoint, EndpointAddr, EndpointId};
 use mist_sdk::{
     CHANNEL_ALPN_PREFIX, ChannelHandler, DeviceError, DeviceEvent, DeviceInfo, DeviceManager,
-    Extension, Host, HostError, ManagedDevice, Pairing, ProtocolHandler,
+    Extension, Host, HostError, ManagedDevice, Pairing, ProtocolHandler, ShutdownError,
 };
 use thiserror::Error;
 use tokio::runtime::Handle;
@@ -628,12 +628,21 @@ impl ProtocolRegistry {
 ///
 /// The runtime owns one Iroh endpoint, the paired-device registry, the pairing
 /// service, and the extensions attached through [`MistRuntime::attach_extension`].
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum LifecycleState {
+    Running,
+    ShuttingDown,
+    Closed,
+}
+
 pub struct MistRuntime {
     session: Arc<Session>,
     devices: Arc<dyn DeviceManager>,
     pairing: Arc<dyn Pairing>,
     host: Arc<dyn Host>,
     extensions: StdMutex<Vec<Arc<dyn Extension>>>,
+    lifecycle: StdMutex<LifecycleState>,
+    shutdown_lock: Mutex<()>,
 }
 
 impl std::fmt::Debug for MistRuntime {
@@ -673,6 +682,8 @@ impl MistRuntime {
             pairing,
             host,
             extensions: StdMutex::new(Vec::new()),
+            lifecycle: StdMutex::new(LifecycleState::Running),
+            shutdown_lock: Mutex::new(()),
         }))
     }
 
@@ -705,9 +716,50 @@ impl MistRuntime {
     ///
     /// # Errors
     ///
-    /// Returns an error when the extension fails to initialize.
+    /// Returns [`HostError::Closed`] when shutdown has started and
+    /// [`HostError::AlreadyAttached`] when an extension with the same id is
+    /// already attached. Also returns any error from [`Extension::attach`].
     pub async fn attach_extension(&self, extension: Arc<dyn Extension>) -> Result<(), HostError> {
+        let id = extension.id();
+        {
+            let state = self
+                .lifecycle
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            if *state != LifecycleState::Running {
+                return Err(HostError::Closed);
+            }
+            let extensions = self
+                .extensions
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            if extensions.iter().any(|existing| existing.id() == id) {
+                return Err(HostError::AlreadyAttached { name: id });
+            }
+        }
         extension.attach(Arc::clone(&self.host)).await?;
+        let running = {
+            let state = self
+                .lifecycle
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            *state == LifecycleState::Running
+        };
+        if !running {
+            let _ = extension.shutdown().await;
+            return Err(HostError::Closed);
+        }
+        let duplicate = {
+            let extensions = self
+                .extensions
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            extensions.iter().any(|existing| existing.id() == id)
+        };
+        if duplicate {
+            let _ = extension.shutdown().await;
+            return Err(HostError::AlreadyAttached { name: id });
+        }
         self.extensions
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -715,21 +767,52 @@ impl MistRuntime {
         Ok(())
     }
 
-    /// Shuts down attached extensions and the local endpoint.
-    pub async fn shutdown(&self) {
+    /// Shuts down attached extensions in reverse order and closes the local
+    /// endpoint. Idempotent once the runtime is closed.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ShutdownError::Extension`] with every extension failure when
+    /// one or more extensions could not release resources. Shutdown still
+    /// continues for the remaining extensions and the endpoint.
+    pub async fn shutdown(&self) -> Result<(), ShutdownError> {
+        let _guard = self.shutdown_lock.lock().await;
+        {
+            let mut state = self
+                .lifecycle
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            if *state == LifecycleState::Closed {
+                return Ok(());
+            }
+            *state = LifecycleState::ShuttingDown;
+        }
         let extensions = self
             .extensions
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .clone();
+        let mut failures = Vec::new();
         for extension in extensions.into_iter().rev() {
+            let id = extension.id();
             if let Err(error) = extension.shutdown().await {
-                eprintln!("mist-core: failed to shut down extension: {error}");
+                failures.push(format!("{id}: {error}"));
             }
         }
         let session = Arc::clone(&self.session);
         let executor = session.executor().clone();
         let _ = executor.spawn(async move { session.close().await }).await;
+        *self
+            .lifecycle
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = LifecycleState::Closed;
+        if failures.is_empty() {
+            Ok(())
+        } else {
+            Err(ShutdownError::Extension {
+                reason: failures.join("; "),
+            })
+        }
     }
 
     /// Returns the Iroh endpoint owned by this runtime.

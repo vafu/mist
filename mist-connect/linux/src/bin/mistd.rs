@@ -105,7 +105,9 @@ impl App {
     }
 
     async fn shutdown(&self) {
-        self.runtime.shutdown().await;
+        if let Err(error) = self.runtime.shutdown().await {
+            eprintln!("mistd: {error}");
+        }
     }
 }
 
