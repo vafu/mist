@@ -6,8 +6,10 @@ hosts. Android is currently the only configured target.
 Rust defines `mist-connect-ffi` (lib `mist_connect`), which composes the
 `mist-core` runtime with the `mist-ext-*` extensions; UniFFI metadata and the
 pinned Gobley generator produce KMP `expect` declarations and Android `actual`
-implementations. The facade exports `createMistConnect(AppConfig, DeviceInfo)`
-and `createMistConnectWithMedia(AppConfig, DeviceInfo, handler)`. Rust owns the
+implementations. The facade exports `createMistConnect(AppConfig, DeviceInfo)`,
+`createMistConnectMinimal(...)`, and
+`createMistConnectWithOptions(AppConfig, DeviceInfo, MistConnectOptions, handler?, secretStore?)`,
+along with full-bundle compatibility wrappers. Rust owns the
 SQLite database, stable Iroh identity, trusted devices, addresses, and live
 sessions. Platform types (`AppConfig`, `DeviceInfo`, devices, pairing) are
 generated into the `io.github.vafu.mist.sdk` package; the composed facade lives

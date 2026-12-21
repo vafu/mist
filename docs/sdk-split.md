@@ -72,3 +72,18 @@ Migration checklist:
   binds it. FFI async exports await directly and use UniFFI's Tokio compat
   runtime.
 - Extension composition and descriptors continue to live outside core.
+
+## Selective composition and custom extensions
+
+- `mist-bundle` provides `MistBundle::create(config, device_info, BundleOptions)`
+  with `PluginSelection`, optional files inbox, media provider/command
+  handler, platform-secrets flag, injectable `SecretStore`, and
+  `custom_extensions: Vec<Arc<dyn Extension>>`.
+- FFI exposes `Plugin`, `MistConnectOptions`, `create_mist_connect_minimal`,
+  and `create_mist_connect_with_options`; service accessors return optional
+  handles matching the selected subset. Custom Rust extensions are not exposed
+  as UniFFI callbacks.
+- Extension descriptors are local composition metadata only (id, version,
+  channels, protocols). Peers rely on paired trust + per-channel behavior; no
+  capability negotiation is re-introduced in this pass (`mist/ch/1/<name>` ALPN
+  versioning remains the compatibility boundary).

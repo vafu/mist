@@ -1,4 +1,10 @@
 //! `UniFFI` facade composing the Mist runtime with its default extensions.
+//!
+//! FFI consumers can select the built-in extension subset and configure hooks
+//! through [`MistConnectOptions`] plus the optional media-handler and
+//! secret-store arguments. Arbitrary custom extensions are a Rust-only facade /
+//! bundle feature (`MistFactory::extension`, `BundleOptions::custom_extensions`);
+//! they are not exposed as UniFFI callbacks.
 
 use std::path::PathBuf;
 use std::sync::Arc;

@@ -11,7 +11,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 pub use mist::{MistFactory, MistRuntime};
-pub use mist_sdk::{AppConfig, DeviceInfo, SecretStore, ShutdownError, StartupError};
+pub use mist_sdk::{AppConfig, DeviceInfo, Extension, SecretStore, ShutdownError, StartupError};
 
 use mist_ext_blobs::{BlobService, BlobsExtension};
 use mist_ext_clipboard::{Clipboard, ClipboardExtension};
@@ -90,6 +90,8 @@ pub struct BundleOptions {
     pub secret_store: Option<Arc<dyn SecretStore>>,
     /// Disable relay networking (useful for local tests).
     pub local_only: bool,
+    /// Additional embedder-supplied extensions attached after the built-ins.
+    pub custom_extensions: Vec<Arc<dyn Extension>>,
 }
 
 impl Default for BundleOptions {
@@ -102,6 +104,7 @@ impl Default for BundleOptions {
             platform_secrets: false,
             secret_store: None,
             local_only: false,
+            custom_extensions: Vec::new(),
         }
     }
 }
@@ -120,6 +123,7 @@ impl fmt::Debug for BundleOptions {
             .field("platform_secrets", &self.platform_secrets)
             .field("secret_store", &self.secret_store.is_some())
             .field("local_only", &self.local_only)
+            .field("custom_extensions", &self.custom_extensions.len())
             .finish()
     }
 }

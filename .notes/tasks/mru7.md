@@ -3,7 +3,7 @@ title: 3.3 Custom extension registration and provider/inbox/platform config inje
 tags:
 - kind/task
 - priority/medium
-- status/todo
+- status/done
 ---
 3.3 Scope: Allow custom extensions and per-integration hook injection without constructor explosion.
 
@@ -19,3 +19,9 @@ Decisions needed:
 - D3.3d Secrets config: bundle takes secret store/platform flag from AppConfig/secret namespace (coordinates 1.1/1.2/1.7); who invokes platform_secrets?
 
 Deliverable: config struct + wiring + docs.
+
+## Progress (2026-12-21)
+
+- Extended `BundleOptions` with `custom_extensions: Vec<Arc<dyn Extension>>`; FFI hooks cover plugin selection, files inbox, platform secrets, media command handler, and injectable secret store via `create_mist_connect_with_options`.
+- Documented that custom extensions/media providers are Rust facade/bundle features; FFI exposes built-ins only (no UniFFI extension callback).
+- Verified workspace check/clippy/test.
