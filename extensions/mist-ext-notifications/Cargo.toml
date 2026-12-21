@@ -1,0 +1,29 @@
+[package]
+name = "mist-ext-notifications"
+description = "Notification channel extension for Mist"
+edition.workspace = true
+rust-version.workspace = true
+version.workspace = true
+publish = false
+
+[features]
+default = []
+ffi = ["dep:uniffi", "mist-sdk/ffi"]
+
+[dependencies]
+async-trait = "=0.1.89"
+futures-util.workspace = true
+iroh-blobs.workspace = true
+mist-ext-blobs = { path = "../mist-ext-blobs" }
+mist-sdk = { path = "../../core/mist-sdk" }
+prost.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+uniffi = { version = "=0.29.4", optional = true }
+
+[build-dependencies]
+prost-build = "=0.14.4"
+protoc-bin-vendored = "=3.2.0"
+
+[lints]
+workspace = true

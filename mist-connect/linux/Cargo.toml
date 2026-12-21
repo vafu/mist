@@ -1,0 +1,43 @@
+[package]
+name = "mist-cli"
+description = "Native command-line host for Mist"
+edition.workspace = true
+rust-version.workspace = true
+version.workspace = true
+publish = false
+
+[[bin]]
+name = "mist"
+path = "src/main.rs"
+
+[[bin]]
+name = "mistd"
+path = "src/bin/mistd.rs"
+
+[lib]
+name = "mist_linux"
+path = "src/lib.rs"
+
+[dependencies]
+async-trait = "=0.1.89"
+futures-util.workspace = true
+iroh.workspace = true
+image.workspace = true
+mist-sdk = { path = "../../core/mist-sdk" }
+mist-core = { path = "../../core/mist-core" }
+mist-ext-blobs = { path = "../../extensions/mist-ext-blobs" }
+mist-ext-notifications = { path = "../../extensions/mist-ext-notifications" }
+mist-ext-clipboard = { path = "../../extensions/mist-ext-clipboard" }
+mist-ext-files = { path = "../../extensions/mist-ext-files" }
+mist-ext-media = { path = "../../extensions/mist-ext-media" }
+mist-ext-vault = { path = "../../extensions/mist-ext-vault" }
+qrcode.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+wl-clipboard-rs.workspace = true
+zbus.workspace = true
+
+[lints]
+workspace = true

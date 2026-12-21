@@ -4,7 +4,6 @@ tags:
 - priority/low
 - status/in-progress
 - kind/task
-- active/pi-01a28823-21cb-7167-b8a6-800499c83df2
 - active/default
 ---
 Integrate iroh-replica into Mist over the shared endpoint; add vault registry, key distribution over a dedicated ALPN, and OS keystore for device/vault secrets.

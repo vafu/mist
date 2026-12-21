@@ -1,5 +1,16 @@
 [workspace]
-members = ["apps/cli", "core", "core/app-contract"]
+members = [
+    "core/mist-core",
+    "core/mist-sdk",
+    "extensions/mist-ext-blobs",
+    "extensions/mist-ext-notifications",
+    "extensions/mist-ext-clipboard",
+    "extensions/mist-ext-files",
+    "extensions/mist-ext-media",
+    "extensions/mist-ext-vault",
+    "mist-connect/linux",
+    "mist-connect/ffi",
+]
 resolver = "3"
 
 [workspace.package]

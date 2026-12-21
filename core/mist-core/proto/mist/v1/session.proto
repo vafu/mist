@@ -1,0 +1,27 @@
+syntax = "proto3";
+
+package mist.v1;
+
+import "mist/v1/device.proto";
+
+// Sent after pairing authorization and on every subsequent connection.
+message SessionHello {
+  uint32 protocol_version = 1;
+  DeviceInfo device = 2;
+  reserved 3;
+  AddressSnapshot addresses = 4;
+}
+
+// Complete current reachability snapshot for one authenticated endpoint.
+message AddressSnapshot {
+  uint64 revision = 1;
+  repeated TransportAddress addresses = 2;
+}
+
+message TransportAddress {
+  oneof value {
+    string relay_url = 1;
+    string ip_socket = 2;
+    string custom = 3;
+  }
+}

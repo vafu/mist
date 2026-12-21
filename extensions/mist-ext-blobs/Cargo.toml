@@ -1,0 +1,19 @@
+[package]
+name = "mist-ext-blobs"
+description = "Shared content-addressed blob store extension for Mist"
+edition.workspace = true
+rust-version.workspace = true
+version.workspace = true
+publish = false
+
+[dependencies]
+async-trait = "=0.1.89"
+iroh.workspace = true
+iroh-blobs.workspace = true
+mist-sdk = { path = "../../core/mist-sdk" }
+n0-future.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+
+[lints]
+workspace = true

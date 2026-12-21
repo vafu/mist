@@ -1,0 +1,56 @@
+# Mist SDK / channel split (working plan)
+
+Target architecture:
+
+```text
+core/mist-core/        private runtime (endpoint, storage, pairing, devices, channels, protocols, executor)
+core/mist-sdk/         public Rust API + optional UniFFI (ffi feature); replaces mist-app-contract
+extensions/
+  mist-ext-blobs/       blob store + iroh-blobs ALPN + BlobService seam
+  mist-ext-notifications/
+  mist-ext-clipboard/
+  mist-ext-media/
+  mist-ext-files/
+  mist-ext-vault/
+mist-connect/
+  linux/               former apps/cli (mist + mistd)
+  mobile/              former apps/mobile (KMP Android)
+  ffi/                 thin UniFFI facade (mist-connect-ffi) linking core + sdk + selected extensions
+```
+
+Key decisions:
+
+- Capabilities are removed completely (no Capability types, storage, wire messages, D-Bus/CLI/UI).
+- Every feature is a separate extension crate: own `proto/`, `build.rs`, `ffi` cargo feature.
+- Channels: ALPN `mist/ch/1/<name>`, length-delimited protobuf payloads, core never decodes payloads.
+  - one-way frame on a uni stream (`send`)
+  - request/response frame on a bi stream (`request` / `ChannelHandler::handle_request`)
+  - inbound channel connections require a paired endpoint
+- Core keeps: identity/pairing/device session (`mist/1`) for trusted devices, addresses, connected state,
+  generic protocol (ALPN) registry, generic channel registry, outbox, SQLite storage, secrets, executor.
+  Core knows nothing about blobs or vaults.
+- Extensions receive an `Arc<dyn Host>` (endpoint, device info, attach channel/protocol handlers, targeted
+  channel send/request, namespaced KV storage, secrets, executor) and register channel and protocol handlers
+  via `Extension::attach`. Extensions are composed explicitly by the embedding application through
+  `MistFactory::extension(...)` before `create()`; `MistRuntime::shutdown()` shuts them down in reverse order.
+- Blobs live in `mist-ext-blobs`, exposed to other extensions through `BlobService` (import/download/export/
+  authorize/release/ticket). Other extensions take `Arc<dyn BlobService>` in their constructors.
+- Vaults live in `mist-ext-vault`, which owns the `iroh-replica` node, vault keys (via host secrets), and
+  serves the `iroh-docs`/`iroh-gossip` ALPNs through the core protocol registry.
+- Outbox is generic: per-endpoint FIFO of `(channel, payload, optional tag)`; no feature knowledge.
+  Echo suppression and notification tracking move into their extensions.
+- `ffi` feature is optional in `mist-sdk` and every `mist-ext-*`; the facade crate enables them and exports
+  `MistConnect` + `create_mist_connect[_with_media]` for mobile bindings.
+- Mobile build package becomes `mist-connect-ffi` with lib name `mist_connect`.
+
+Migration checklist:
+
+1. [x] Move `core` -> `core/mist-core`, `core/app-contract` -> `core/mist-sdk`; move `apps/cli` and `apps/mobile` under `mist-connect/`.
+2. [x] Rewrite `mist-sdk`: core types/traits only (devices, pairing, channels, host/extension seams), no capability.
+3. [x] Strip capabilities and feature-specific logic from `mist-core`; add channel registry/connections/outbox + Host impl + KV storage.
+4. [x] Add extension crates; port notifications first, then clipboard, media, files, vault.
+5. [x] Rewire `mist-connect/linux` (remove capabilities, use extensions via SDK).
+6. [x] Add `mist-connect/ffi` facade and update `mist-connect/mobile` build + Kotlin capability removal/renames.
+7. [x] Build and test workspace (default + ffi feature builds), run tests.
+8. [x] Move blob store into `mist-ext-blobs` and the replica node into `mist-ext-vault`; core exposes only
+   generic protocol ALPN registration and `MistFactory::extension(...)` composition.

@@ -1,0 +1,27 @@
+syntax = "proto3";
+
+package mist.v1;
+
+// Sent by a vault owner to a paired device over the dedicated vault ALPN.
+message VaultGrant {
+  string vault_id = 1;
+  string name = 2;
+  string ticket = 3;
+  bytes key = 4;
+  uint32 access = 5;
+}
+
+// Acknowledgement returned for one VaultGrant.
+message VaultGrantAck {
+  string vault_id = 1;
+  bool accepted = 2;
+  string reason = 3;
+}
+
+// One vault channel frame carrying a grant or an acknowledgement.
+message VaultFrame {
+  oneof body {
+    VaultGrant grant = 1;
+    VaultGrantAck ack = 2;
+  }
+}

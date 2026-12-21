@@ -1,0 +1,28 @@
+//! Public extension API for Mist.
+//!
+//! This crate contains the contracts shared by the Mist runtime and its
+//! extensions: device and pairing management, the authenticated channel and
+//! protocol seams, and the [`Host`] trait extensions use to reach the runtime.
+//! The runtime owns identity, pairing, devices, and transport; extensions own
+//! feature protocols and payload formats.
+
+mod channel;
+mod device;
+pub mod executor;
+mod extension;
+mod host;
+mod pairing;
+mod protocol;
+
+pub use channel::{CHANNEL_ALPN_PREFIX, ChannelHandler, channel_alpn};
+pub use device::{
+    ConnectionTransport, DeviceClass, DeviceError, DeviceEvent, DeviceEventError, DeviceEventKind,
+    DeviceEventStream, DeviceInfo, DeviceManager, DeviceStatus, ManagedDevice, Platform,
+};
+pub use extension::Extension;
+pub use host::{Host, HostError};
+pub use pairing::{PairedPeer, Pairing, PairingError, PairingOffer};
+pub use protocol::ProtocolHandler;
+
+#[cfg(feature = "ffi")]
+uniffi::setup_scaffolding!();

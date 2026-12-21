@@ -5,6 +5,13 @@ vault registry/membership, vault-key distribution, and `SecretStore` for
 device/vault secrets). The earlier journal/apply/watcher plan below is kept
 for context; the replicated layer now lives in `iroh-replica`.
 
+> **Superseded (2026-12-20):** the blob store and replica node moved out of
+> `mist-core` into `extensions/mist-ext-blobs` and `extensions/mist-ext-vault`.
+> `mist-core` now only provides the generic protocol ALPN registry, channel
+> registry, outbox, storage, secrets, and executor; apps compose extensions via
+> `MistFactory::extension(...)`. See `docs/sdk-split.md` for the current layout.
+> Section 1 below describes the pre-split layout.
+
 ## 1. Current Mist architecture
 
 ```text
