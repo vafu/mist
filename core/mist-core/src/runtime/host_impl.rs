@@ -95,8 +95,8 @@ impl Host for RuntimeHost {
         Arc::clone(&self.devices)
     }
 
-    fn iroh_transport(&self) -> Arc<dyn IrohTransportHost> {
-        Arc::clone(&self.transport)
+    fn iroh_transport(&self) -> Option<Arc<dyn IrohTransportHost>> {
+        Some(Arc::clone(&self.transport))
     }
 }
 

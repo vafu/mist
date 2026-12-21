@@ -178,7 +178,9 @@ impl Extension for VaultExtension {
             .host
             .lock()
             .unwrap_or_else(PoisonError::into_inner) = Some(host.clone());
-        let transport = host.iroh_transport();
+        let transport = host
+            .iroh_transport()
+            .ok_or_else(|| HostError::Other("Iroh transport is unavailable".to_owned()))?;
         let node = self
             .shared
             .blobs

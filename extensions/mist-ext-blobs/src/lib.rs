@@ -250,7 +250,9 @@ impl Extension for BlobsExtension {
     }
 
     async fn attach(&self, host: Arc<dyn Host>) -> Result<(), HostError> {
-        let transport = host.iroh_transport();
+        let transport = host
+            .iroh_transport()
+            .ok_or_else(|| HostError::Other("Iroh transport is unavailable".to_owned()))?;
         let endpoint = transport.endpoint();
         let store = FsStore::load(&self.data_directory)
             .await

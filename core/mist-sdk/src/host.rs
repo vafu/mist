@@ -168,11 +168,14 @@ pub trait Host: ChannelHost + KvHost + SecretHost + ExecutorHost + Send + Sync +
     /// Returns the shared paired-device manager.
     fn device_manager(&self) -> Arc<dyn DeviceManager>;
 
-    /// Returns the transport-bound Iroh host capability.
+    /// Returns the transport-bound Iroh host capability, when this runtime
+    /// provides one.
     ///
     /// Only available when the `iroh` feature is enabled; transport-agnostic
     /// embedders and extensions can compile and implement [`Host`] without
-    /// linking Iroh.
+    /// linking Iroh. The default implementation returns `None`.
     #[cfg(feature = "iroh")]
-    fn iroh_transport(&self) -> Arc<dyn crate::IrohTransportHost>;
+    fn iroh_transport(&self) -> Option<Arc<dyn crate::IrohTransportHost>> {
+        None
+    }
 }
