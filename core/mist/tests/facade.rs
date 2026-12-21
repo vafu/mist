@@ -31,6 +31,8 @@ async fn facade_only_consumer_builds_a_local_runtime() {
         .unwrap();
     assert_eq!(runtime.app_id(), "facade-app");
     assert!(!runtime.endpoint_id().is_empty());
+    let host = runtime.host();
+    assert!(Arc::ptr_eq(&host.device_manager(), &host.device_manager()));
     assert!(dir.path().join("mist.sqlite3").is_file());
     runtime.shutdown().await.unwrap();
 }

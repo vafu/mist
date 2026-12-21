@@ -29,42 +29,13 @@ pub enum HostError {
     Storage { reason: String },
     #[error("secret storage failed: {reason}")]
     Secret { reason: String },
-    #[error("failed to run work on the Mist native executor: {reason}")]
-    Executor { reason: String },
     #[error("{0}")]
     Other(String),
 }
 
-/// Runtime services available to extensions.
-///
-/// All network and persistence operations of an extension go through this
-/// trait; the runtime never decodes extension channel payloads and knows
-/// nothing about specific extension protocols. Extensions communicate through
-/// named channels ([`Host::attach_channel`]); Iroh-native extensions obtain
-/// the transport-bound [`crate::IrohTransportHost`] capability through
-/// `iroh_transport` when the `iroh` feature is enabled.
+/// Channel/transport-neutral messaging operations available to extensions.
 #[async_trait]
-pub trait Host: Send + Sync + Debug {
-    /// Returns the embedding application identifier from [`crate::AppConfig`].
-    fn app_id(&self) -> String;
-
-    /// Returns the stable local endpoint identifier.
-    fn endpoint_id(&self) -> String;
-
-    /// Returns user-visible information about this device.
-    fn device_info(&self) -> DeviceInfo;
-
-    /// Returns the shared paired-device manager.
-    fn device_manager(&self) -> Arc<dyn DeviceManager>;
-
-    /// Returns the transport-bound Iroh host capability.
-    ///
-    /// Only available when the `iroh` feature is enabled; transport-agnostic
-    /// embedders and extensions can compile and implement [`Host`] without
-    /// linking Iroh.
-    #[cfg(feature = "iroh")]
-    fn iroh_transport(&self) -> Arc<dyn crate::IrohTransportHost>;
-
+pub trait ChannelHost: Send + Sync + Debug {
     /// Registers the handler for channel `name` and enables its ALPN.
     ///
     /// # Errors
@@ -91,18 +62,6 @@ pub trait Host: Send + Sync + Debug {
         tag: Option<String>,
     ) -> Result<(), HostError>;
 
-    /// Sends a one-way frame on `channel` immediately to a connected device.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when the device is disconnected or the send fails.
-    async fn send_immediate(
-        &self,
-        endpoint_id: String,
-        channel: String,
-        payload: Vec<u8>,
-    ) -> Result<(), HostError>;
-
     /// Sends a request frame on `channel` and returns the peer's response.
     ///
     /// # Errors
@@ -117,7 +76,10 @@ pub trait Host: Send + Sync + Debug {
 
     /// Drops queued frames for `endpoint_id` on `channel` carrying `tag`.
     fn cancel_pending(&self, endpoint_id: String, channel: String, tag: String);
+}
 
+/// Namespaced persistent key/value storage available to extensions.
+pub trait KvHost: Send + Sync + Debug {
     /// Reads `key` from the extension's persistent namespace `namespace`.
     ///
     /// # Errors
@@ -149,7 +111,10 @@ pub trait Host: Send + Sync + Debug {
         namespace: String,
         prefix: String,
     ) -> Result<Vec<(String, Vec<u8>)>, HostError>;
+}
 
+/// Secret storage available to extensions.
+pub trait SecretHost: Send + Sync + Debug {
     /// Reads secret `key`.
     ///
     /// # Errors
@@ -163,17 +128,43 @@ pub trait Host: Send + Sync + Debug {
     ///
     /// Returns an error when secret storage cannot be written.
     fn secret_set(&self, key: String, value: Vec<u8>) -> Result<(), HostError>;
+}
 
-    /// Deletes secret `key`.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when secret storage cannot be written.
-    fn secret_delete(&self, key: String) -> Result<(), HostError>;
-
-    /// Spawns an asynchronous task on the shared native executor.
+/// Task-spawning capability backed by the runtime's executor.
+pub trait ExecutorHost: Send + Sync + Debug {
+    /// Spawns an asynchronous task on the runtime executor.
     fn spawn(&self, future: Pin<Box<dyn Future<Output = ()> + Send + 'static>>);
 
-    /// Spawns a blocking task on the shared native executor.
+    /// Spawns a blocking task on the runtime executor.
     fn spawn_blocking(&self, task: Box<dyn FnOnce() + Send + 'static>);
+}
+
+/// Runtime services available to extensions.
+///
+/// `Host` combines the focused domain traits ([`ChannelHost`], [`KvHost`],
+/// [`SecretHost`], [`ExecutorHost`]) with runtime identity/device handles.
+/// The runtime never decodes extension channel payloads and knows nothing about
+/// specific extension protocols. Iroh-native extensions obtain the
+/// transport-bound [`crate::IrohTransportHost`] capability through
+/// `iroh_transport` when the `iroh` feature is enabled.
+pub trait Host: ChannelHost + KvHost + SecretHost + ExecutorHost + Send + Sync + Debug {
+    /// Returns the embedding application identifier from [`crate::AppConfig`].
+    fn app_id(&self) -> String;
+
+    /// Returns the stable local endpoint identifier.
+    fn endpoint_id(&self) -> String;
+
+    /// Returns user-visible information about this device.
+    fn device_info(&self) -> DeviceInfo;
+
+    /// Returns the shared paired-device manager.
+    fn device_manager(&self) -> Arc<dyn DeviceManager>;
+
+    /// Returns the transport-bound Iroh host capability.
+    ///
+    /// Only available when the `iroh` feature is enabled; transport-agnostic
+    /// embedders and extensions can compile and implement [`Host`] without
+    /// linking Iroh.
+    #[cfg(feature = "iroh")]
+    fn iroh_transport(&self) -> Arc<dyn crate::IrohTransportHost>;
 }

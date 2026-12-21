@@ -3,7 +3,7 @@ title: 4.3 Split Host trait by domain; cache device manager; remove dead methods
 tags:
 - kind/task
 - priority/medium
-- status/todo
+- status/done
 ---
 4.3 Scope: Reduce the ~20-method Host god trait and clean up runtime host behavior.
 
@@ -21,3 +21,9 @@ Decisions needed:
 - D4.3d Executor ownership: if the SDK knows nothing about runtimes (1.4), where do Host::spawn/spawn_blocking come from — injected Handle per runtime? Keep as Host methods backed by injected executor?
 
 Deliverable: focused traits + cached manager + dead code removed/wired; tests/check clean.
+
+## Progress (2026-12-21)
+
+- Split `Host` into focused domain traits (`ChannelHost`, `KvHost`, `SecretHost`, `ExecutorHost`) with `Host` combining them plus identity/device/transport; core implements each trait separately.
+- Removed unused `send_immediate`, `secret_delete`, and `HostError::Executor`; cached `RuntimeDeviceManager` in `RuntimeHost` so `Host::device_manager` returns a clone (verified with Arc pointer equality test).
+- Documented per-runtime executor ownership (binding captures the Tokio handle) and verified transport-agnostic `mist-sdk --no-default-features` plus workspace check/clippy/test.

@@ -674,8 +674,12 @@ impl MistRuntime {
         )?;
         session.start();
         let pairing = Arc::new(IrohPairing::new(Arc::clone(&session)));
-        let devices = Arc::new(RuntimeDeviceManager::new(Arc::clone(&session)));
-        let host: Arc<dyn Host> = Arc::new(host_impl::RuntimeHost::new(Arc::clone(&session)));
+        let devices: Arc<dyn DeviceManager> =
+            Arc::new(RuntimeDeviceManager::new(Arc::clone(&session)));
+        let host: Arc<dyn Host> = Arc::new(host_impl::RuntimeHost::new(
+            Arc::clone(&session),
+            Arc::clone(&devices),
+        ));
         Ok(Arc::new(Self {
             session,
             devices,

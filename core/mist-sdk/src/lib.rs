@@ -24,7 +24,7 @@ pub use device::{
 };
 pub use error::{ShutdownError, StartupError};
 pub use extension::{Extension, ExtensionDescriptor};
-pub use host::{Host, HostError};
+pub use host::{ChannelHost, ExecutorHost, Host, HostError, KvHost, SecretHost};
 pub use pairing::{PairedPeer, Pairing, PairingError, PairingOffer};
 #[cfg(feature = "iroh")]
 pub use protocol::{IrohTransportHost, ProtocolHandler};

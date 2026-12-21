@@ -104,3 +104,16 @@ Migration checklist:
   a `dyn ReplicaNode` handle (`alpns`, `accept`, `create_vault`, `open_vault`,
   `join_vault`, `shutdown`). The concrete `iroh_blobs::api::Store` stays private
   to `mist-ext-blobs`; `mist-ext-vault` no longer depends on `iroh-blobs`.
+
+## Host domains and runtime cleanup
+
+- `Host` is composed of focused domain traits (`ChannelHost`, `KvHost`,
+  `SecretHost`, `ExecutorHost`) plus identity/device/transport accessors.
+  Unused `send_immediate` and `secret_delete` were removed; `HostError::Executor`
+  is gone.
+- The runtime caches one `RuntimeDeviceManager` and returns clones from
+  `Host::device_manager`.
+- Executor ownership is per runtime: binding captures the caller's Tokio
+  handle and `ExecutorHost::spawn`/`spawn_blocking` delegate to it. The SDK
+  owns no process-global runtime (feature-gated `iroh` remains out of the core
+  contract unless enabled).

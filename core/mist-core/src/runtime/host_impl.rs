@@ -8,10 +8,10 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use iroh::EndpointId;
 use mist_sdk::{
-    ChannelHandler, DeviceInfo, DeviceManager, Host, HostError, IrohTransportHost, ProtocolHandler,
+    ChannelHandler, ChannelHost, DeviceInfo, DeviceManager, ExecutorHost, Host, HostError,
+    IrohTransportHost, KvHost, ProtocolHandler, SecretHost,
 };
 
-use crate::device::RuntimeDeviceManager;
 use crate::protocol::{read_channel_frame, write_channel_frame};
 use crate::runtime::Session;
 use crate::runtime::outbox::Outbound;
@@ -19,15 +19,20 @@ use crate::runtime::outbox::Outbound;
 #[derive(Debug)]
 pub(crate) struct RuntimeHost {
     session: Arc<Session>,
+    devices: Arc<dyn DeviceManager>,
     transport: Arc<dyn IrohTransportHost>,
 }
 
 impl RuntimeHost {
-    pub(crate) fn new(session: Arc<Session>) -> Self {
+    pub(crate) fn new(session: Arc<Session>, devices: Arc<dyn DeviceManager>) -> Self {
         let transport: Arc<dyn IrohTransportHost> = Arc::new(RuntimeIrohTransport {
             session: Arc::clone(&session),
         });
-        Self { session, transport }
+        Self {
+            session,
+            devices,
+            transport,
+        }
     }
 
     fn endpoint_id(raw: &str) -> Result<EndpointId, HostError> {
@@ -59,7 +64,6 @@ fn transport_error(error: impl std::fmt::Display) -> HostError {
     }
 }
 
-#[async_trait]
 impl Host for RuntimeHost {
     fn app_id(&self) -> String {
         self.session.app_id().to_owned()
@@ -74,13 +78,16 @@ impl Host for RuntimeHost {
     }
 
     fn device_manager(&self) -> Arc<dyn DeviceManager> {
-        Arc::new(RuntimeDeviceManager::new(Arc::clone(&self.session)))
+        Arc::clone(&self.devices)
     }
 
     fn iroh_transport(&self) -> Arc<dyn IrohTransportHost> {
         Arc::clone(&self.transport)
     }
+}
 
+#[async_trait]
+impl ChannelHost for RuntimeHost {
     fn attach_channel(
         &self,
         name: String,
@@ -105,28 +112,6 @@ impl Host for RuntimeHost {
                 tag,
             },
         );
-        Ok(())
-    }
-
-    async fn send_immediate(
-        &self,
-        endpoint_id: String,
-        channel: String,
-        payload: Vec<u8>,
-    ) -> Result<(), HostError> {
-        let endpoint_id = self.paired(&endpoint_id)?;
-        let connection = self
-            .session
-            .endpoint()
-            .connect(endpoint_id, mist_sdk::channel_alpn(&channel).as_slice())
-            .await
-            .map_err(transport_error)?;
-        let mut stream = connection.open_uni().await.map_err(transport_error)?;
-        write_channel_frame(&mut stream, &payload)
-            .await
-            .map_err(transport_error)?;
-        stream.finish().map_err(transport_error)?;
-        connection.close(0u32.into(), b"frame sent");
         Ok(())
     }
 
@@ -160,7 +145,9 @@ impl Host for RuntimeHost {
             self.session.outbox().cancel(endpoint_id, &channel, &tag);
         }
     }
+}
 
+impl KvHost for RuntimeHost {
     fn kv_get(&self, namespace: String, key: String) -> Result<Option<Vec<u8>>, HostError> {
         self.session
             .state_store()
@@ -192,7 +179,9 @@ impl Host for RuntimeHost {
             .kv_list(&namespace, &prefix)
             .map_err(|error| storage_error(&error))
     }
+}
 
+impl SecretHost for RuntimeHost {
     fn secret_get(&self, key: String) -> Result<Option<Vec<u8>>, HostError> {
         self.session
             .secrets()
@@ -210,16 +199,9 @@ impl Host for RuntimeHost {
                 reason: error.to_string(),
             })
     }
+}
 
-    fn secret_delete(&self, key: String) -> Result<(), HostError> {
-        self.session
-            .secrets()
-            .delete(key)
-            .map_err(|error| HostError::Secret {
-                reason: error.to_string(),
-            })
-    }
-
+impl ExecutorHost for RuntimeHost {
     fn spawn(&self, future: Pin<Box<dyn Future<Output = ()> + Send + 'static>>) {
         self.session.executor().spawn(future);
     }
