@@ -1,11 +1,10 @@
 ---
 title: 'Mist isolation: per-app secret namespace + FFI platform secrets'
 tags:
-- priority/medium
-- kind/task
 - active/pi-01a29791-f202-7472-87c9-14e5fcd5116c
-- status/in-progress
-- active/pi-01a297d6-eb5e-71e3-ba0e-5d510196d75e
+- kind/task
+- priority/medium
+- status/done
 ---
 Review finding 1 (mist-sdk review): FFI has no platform secret integration and no per-app secret namespace; Linux keyring/state/app identities are hardcoded.
 
@@ -30,3 +29,8 @@ Plan:
 - [[tasks/5fer]]
 - [[tasks/nlw7]]
 - [[tasks/xt0z]]
+
+## Progress (2026-12-21)
+
+- All subtasks 1.1–1.7 completed: AppConfig + SDK SecretStore contract, FFI AppConfig constructors, Linux AppConfig/identity centralization, removal of global executors, injected-store isolation tests, call-site/docs updates, and Android Keystore secret store with SQLite fallback/migration.
+- Verified workspace check/clippy/test and Android `:android:compileDebugKotlin`.
