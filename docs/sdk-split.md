@@ -97,6 +97,9 @@ Migration checklist:
   contract with Iroh optional.
 - Iroh-native extensions (blobs, vault) call `host.iroh_transport()` for the
   endpoint and raw ALPN registration; all other extensions stay transport-free.
+- `core/mist-sdk-contract-tests` implements a fake `Host`/`DeviceManager` and
+  fake extension/channel handler against `mist-sdk` with `default-features =
+  false`; its dependency graph contains no `iroh`.
 
 ## Blob/replica seam
 

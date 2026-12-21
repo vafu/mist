@@ -2831,6 +2831,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "mist-sdk-contract-tests"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "mist-sdk",
+ "tokio",
+]
+
+[[package]]
 name = "moxcms"
 version = "0.8.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"

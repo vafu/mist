@@ -3,6 +3,7 @@ members = [
     "core/mist",
     "core/mist-core",
     "core/mist-sdk",
+    "core/mist-sdk-contract-tests",
     "extensions/mist-ext-blobs",
     "extensions/mist-ext-notifications",
     "extensions/mist-ext-clipboard",
