@@ -4,7 +4,7 @@
 //! through [`MistConnectOptions`] plus the optional media-handler and
 //! secret-store arguments. Arbitrary custom extensions are a Rust-only facade /
 //! bundle feature (`MistFactory::extension`, `BundleOptions::custom_extensions`);
-//! they are not exposed as UniFFI callbacks.
+//! they are not exposed as `UniFFI` callbacks.
 
 use std::path::PathBuf;
 use std::sync::Arc;

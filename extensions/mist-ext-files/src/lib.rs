@@ -138,6 +138,15 @@ impl FilesExtension {
 
 #[async_trait]
 impl Extension for FilesExtension {
+    fn descriptor(&self) -> mist_sdk::ExtensionDescriptor {
+        mist_sdk::ExtensionDescriptor {
+            id: "files".to_owned(),
+            version: "1".to_owned(),
+            channels: vec![CHANNEL.to_owned()],
+            protocols: Vec::new(),
+        }
+    }
+
     async fn attach(&self, host: Arc<dyn Host>) -> Result<(), mist_sdk::HostError> {
         *self
             .shared

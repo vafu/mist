@@ -154,6 +154,15 @@ impl BlobsExtension {
 
 #[async_trait]
 impl Extension for BlobsExtension {
+    fn descriptor(&self) -> mist_sdk::ExtensionDescriptor {
+        mist_sdk::ExtensionDescriptor {
+            id: "blobs".to_owned(),
+            version: "1".to_owned(),
+            channels: Vec::new(),
+            protocols: vec![String::from_utf8_lossy(iroh_blobs::ALPN).into_owned()],
+        }
+    }
+
     async fn attach(&self, host: Arc<dyn Host>) -> Result<(), HostError> {
         let endpoint = host.endpoint();
         let store = FsStore::load(&self.data_directory)

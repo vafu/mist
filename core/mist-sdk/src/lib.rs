@@ -22,7 +22,7 @@ pub use device::{
     DeviceEventStream, DeviceInfo, DeviceManager, DeviceStatus, ManagedDevice, Platform,
 };
 pub use error::{ShutdownError, StartupError};
-pub use extension::Extension;
+pub use extension::{Extension, ExtensionDescriptor};
 pub use host::{Host, HostError};
 pub use pairing::{PairedPeer, Pairing, PairingError, PairingOffer};
 pub use protocol::ProtocolHandler;

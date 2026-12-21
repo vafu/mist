@@ -19,7 +19,7 @@
 pub use mist_core::host::{MistFactory, MistRuntime};
 pub use mist_sdk::{
     AppConfig, DeviceClass, DeviceError, DeviceEvent, DeviceEventError, DeviceEventKind,
-    DeviceEventStream, DeviceInfo, DeviceManager, DeviceStatus, Extension, Host, HostError,
-    ManagedDevice, Pairing, PairingError, PairingOffer, Platform, SecretStore, SecretStoreError,
-    ShutdownError, StartupError,
+    DeviceEventStream, DeviceInfo, DeviceManager, DeviceStatus, Extension, ExtensionDescriptor,
+    Host, HostError, ManagedDevice, Pairing, PairingError, PairingOffer, Platform, SecretStore,
+    SecretStoreError, ShutdownError, StartupError,
 };

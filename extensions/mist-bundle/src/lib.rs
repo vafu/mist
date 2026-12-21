@@ -11,7 +11,9 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 pub use mist::{MistFactory, MistRuntime};
-pub use mist_sdk::{AppConfig, DeviceInfo, Extension, SecretStore, ShutdownError, StartupError};
+pub use mist_sdk::{
+    AppConfig, DeviceInfo, Extension, ExtensionDescriptor, SecretStore, ShutdownError, StartupError,
+};
 
 use mist_ext_blobs::{BlobService, BlobsExtension};
 use mist_ext_clipboard::{Clipboard, ClipboardExtension};
@@ -172,6 +174,7 @@ impl fmt::Debug for Services {
 pub struct MistBundle {
     runtime: Arc<MistRuntime>,
     services: Services,
+    descriptors: Vec<ExtensionDescriptor>,
 }
 
 impl MistBundle {
@@ -200,10 +203,12 @@ impl MistBundle {
 
         let plugins = options.plugins.effective();
         let mut services = Services::default();
+        let mut descriptors = Vec::new();
         let mut blobs: Option<Arc<dyn BlobService>> = None;
 
         if plugins.blobs {
             let extension = BlobsExtension::new(state_directory.join("blobs"));
+            register_descriptor(&mut descriptors, extension.descriptor())?;
             blobs = Some(extension.service());
             services.blobs = blobs.clone();
             factory = factory.extension(extension);
@@ -214,6 +219,7 @@ impl MistBundle {
                 required_blobs(blobs.as_ref())?,
                 state_directory.join("notifications"),
             );
+            register_descriptor(&mut descriptors, extension.descriptor())?;
             services.notifications = Some(extension.channel());
             factory = factory.extension(extension);
         }
@@ -223,6 +229,7 @@ impl MistBundle {
                 required_blobs(blobs.as_ref())?,
                 state_directory.join("clipboard"),
             );
+            register_descriptor(&mut descriptors, extension.descriptor())?;
             services.clipboard = Some(extension.clipboard());
             factory = factory.extension(extension);
         }
@@ -230,12 +237,14 @@ impl MistBundle {
         if plugins.files {
             let extension =
                 FilesExtension::new(required_blobs(blobs.as_ref())?, options.files_inbox.clone());
+            register_descriptor(&mut descriptors, extension.descriptor())?;
             services.files = Some(extension.files());
             factory = factory.extension(extension);
         }
 
         if plugins.media {
             let extension = MediaExtension::new(required_blobs(blobs.as_ref())?);
+            register_descriptor(&mut descriptors, extension.descriptor())?;
             if let Some(provider) = options.media_provider.as_ref() {
                 extension.attach_media(provider);
             }
@@ -251,13 +260,23 @@ impl MistBundle {
                 required_blobs(blobs.as_ref())?,
                 state_directory.join("docs"),
             );
+            register_descriptor(&mut descriptors, extension.descriptor())?;
             services.vaults = Some(extension.vaults());
             services.vault_resolver = Some(extension.resolver());
             factory = factory.extension(extension);
         }
 
+        for extension in options.custom_extensions {
+            register_descriptor(&mut descriptors, extension.descriptor())?;
+            factory = factory.extension(extension);
+        }
+
         let runtime = factory.create().await?;
-        Ok(Self { runtime, services })
+        Ok(Self {
+            runtime,
+            services,
+            descriptors,
+        })
     }
 
     /// Returns the running runtime.
@@ -270,6 +289,12 @@ impl MistBundle {
     #[must_use]
     pub fn services(&self) -> &Services {
         &self.services
+    }
+
+    /// Returns the descriptors of the composed extensions in attach order.
+    #[must_use]
+    pub fn descriptors(&self) -> &[ExtensionDescriptor] {
+        &self.descriptors
     }
 
     /// Consumes the bundle into the runtime and service handles.
@@ -286,4 +311,49 @@ fn required_blobs(
         name: "blobs".to_owned(),
         reason: "blob service is required by the selected plugins".to_owned(),
     })
+}
+
+fn register_descriptor(
+    descriptors: &mut Vec<ExtensionDescriptor>,
+    descriptor: ExtensionDescriptor,
+) -> Result<(), StartupError> {
+    if descriptor.id.trim().is_empty() {
+        return Err(StartupError::Extension {
+            name: descriptor.id,
+            reason: "extension id must not be empty".to_owned(),
+        });
+    }
+    if descriptors
+        .iter()
+        .any(|existing| existing.id == descriptor.id)
+    {
+        return Err(StartupError::Extension {
+            name: descriptor.id,
+            reason: "duplicate extension id".to_owned(),
+        });
+    }
+    for channel in &descriptor.channels {
+        if descriptors
+            .iter()
+            .any(|existing| existing.channels.contains(channel))
+        {
+            return Err(StartupError::Extension {
+                name: descriptor.id,
+                reason: format!("duplicate channel {channel:?}"),
+            });
+        }
+    }
+    for protocol in &descriptor.protocols {
+        if descriptors
+            .iter()
+            .any(|existing| existing.protocols.contains(protocol))
+        {
+            return Err(StartupError::Extension {
+                name: descriptor.id,
+                reason: format!("duplicate protocol {protocol:?}"),
+            });
+        }
+    }
+    descriptors.push(descriptor);
+    Ok(())
 }

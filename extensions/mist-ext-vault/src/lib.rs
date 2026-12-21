@@ -160,6 +160,18 @@ impl VaultExtension {
 
 #[async_trait]
 impl Extension for VaultExtension {
+    fn descriptor(&self) -> mist_sdk::ExtensionDescriptor {
+        mist_sdk::ExtensionDescriptor {
+            id: "vault".to_owned(),
+            version: "1".to_owned(),
+            channels: vec![CHANNEL.to_owned()],
+            protocols: IrohNode::alpns()
+                .iter()
+                .map(|alpn| String::from_utf8_lossy(alpn).into_owned())
+                .collect(),
+        }
+    }
+
     async fn attach(&self, host: Arc<dyn Host>) -> Result<(), HostError> {
         *self
             .shared
