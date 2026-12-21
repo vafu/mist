@@ -1,0 +1,24 @@
+[package]
+name = "mist-bundle"
+description = "Reusable extension composition bundle for Mist embedding applications"
+edition.workspace = true
+rust-version.workspace = true
+version.workspace = true
+publish = false
+
+[dependencies]
+mist = { path = "../../core/mist" }
+mist-sdk = { path = "../../core/mist-sdk" }
+mist-ext-blobs = { path = "../mist-ext-blobs" }
+mist-ext-clipboard = { path = "../mist-ext-clipboard" }
+mist-ext-files = { path = "../mist-ext-files" }
+mist-ext-media = { path = "../mist-ext-media" }
+mist-ext-notifications = { path = "../mist-ext-notifications" }
+mist-ext-vault = { path = "../mist-ext-vault" }
+
+[dev-dependencies]
+tempfile.workspace = true
+tokio.workspace = true
+
+[lints]
+workspace = true

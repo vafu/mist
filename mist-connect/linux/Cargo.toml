@@ -25,6 +25,7 @@ iroh.workspace = true
 image.workspace = true
 mist-sdk = { path = "../../core/mist-sdk" }
 mist = { path = "../../core/mist" }
+mist-bundle = { path = "../../extensions/mist-bundle" }
 mist-ext-blobs = { path = "../../extensions/mist-ext-blobs" }
 mist-ext-notifications = { path = "../../extensions/mist-ext-notifications" }
 mist-ext-clipboard = { path = "../../extensions/mist-ext-clipboard" }

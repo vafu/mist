@@ -1,33 +1,25 @@
 //! `UniFFI` facade composing the Mist runtime with its default extensions.
 
-use std::path::PathBuf;
 use std::sync::Arc;
 
-use mist::{MistFactory, MistRuntime, ShutdownError, StartupError};
-use mist_ext_blobs::BlobsExtension;
-use mist_ext_clipboard::{Clipboard, ClipboardExtension};
-use mist_ext_files::{FileTransfer, FilesExtension};
-use mist_ext_media::{Media, MediaCommandHandler, MediaExtension};
-use mist_ext_notifications::{NotificationChannel, NotificationsExtension};
-use mist_ext_vault::{VaultExtension, VaultResolver, Vaults};
+use mist::{MistRuntime, ShutdownError, StartupError};
+use mist_bundle::{BundleOptions, MistBundle, Services};
+use mist_ext_clipboard::Clipboard;
+use mist_ext_files::FileTransfer;
+use mist_ext_media::{Media, MediaCommandHandler};
+use mist_ext_notifications::NotificationChannel;
+use mist_ext_vault::{VaultResolver, Vaults};
 use mist_sdk::{AppConfig, DeviceInfo, DeviceManager, Pairing, SecretStore};
 
 /// Composed Mist runtime with every default extension attached.
 #[cfg_attr(feature = "ffi", derive(uniffi::Object))]
 pub struct MistConnect {
     runtime: Arc<MistRuntime>,
-    notifications: Arc<dyn NotificationChannel>,
-    clipboard: Arc<dyn Clipboard>,
-    media: Arc<dyn Media>,
-    files: Arc<dyn FileTransfer>,
-    vaults: Arc<dyn Vaults>,
-    resolver: Arc<dyn VaultResolver>,
-    _blobs_ext: Arc<BlobsExtension>,
-    _notifications_ext: Arc<NotificationsExtension>,
-    _clipboard_ext: Arc<ClipboardExtension>,
-    _files_ext: Arc<FilesExtension>,
-    _media_ext: Arc<MediaExtension>,
-    _vault_ext: Arc<VaultExtension>,
+    services: Services,
+}
+
+fn required<T: ?Sized>(service: Option<Arc<T>>, name: &str) -> Arc<T> {
+    service.unwrap_or_else(|| panic!("default Mist bundle is missing service {name}"))
 }
 
 impl std::fmt::Debug for MistConnect {
@@ -62,37 +54,37 @@ impl MistConnect {
     /// Returns the notification channel.
     #[must_use]
     pub fn notification_channel(&self) -> Arc<dyn NotificationChannel> {
-        Arc::clone(&self.notifications)
+        required(self.services.notifications.clone(), "notifications")
     }
 
     /// Returns the clipboard service.
     #[must_use]
     pub fn clipboard(&self) -> Arc<dyn Clipboard> {
-        Arc::clone(&self.clipboard)
+        required(self.services.clipboard.clone(), "clipboard")
     }
 
     /// Returns the media player service.
     #[must_use]
     pub fn media(&self) -> Arc<dyn Media> {
-        Arc::clone(&self.media)
+        required(self.services.media.clone(), "media")
     }
 
     /// Returns the file transfer service.
     #[must_use]
     pub fn files(&self) -> Arc<dyn FileTransfer> {
-        Arc::clone(&self.files)
+        required(self.services.files.clone(), "files")
     }
 
     /// Returns the encrypted vault service.
     #[must_use]
     pub fn vaults(&self) -> Arc<dyn Vaults> {
-        Arc::clone(&self.vaults)
+        required(self.services.vaults.clone(), "vaults")
     }
 
     /// Returns the local vault directory resolver.
     #[must_use]
     pub fn vault_resolver(&self) -> Arc<dyn VaultResolver> {
-        Arc::clone(&self.resolver)
+        required(self.services.vault_resolver.clone(), "vault_resolver")
     }
 
     /// Closes active sessions and the local endpoint.
@@ -106,50 +98,13 @@ impl MistConnect {
 }
 
 async fn compose(
-    storage: &std::path::Path,
-    factory: MistFactory,
-    handler: Option<Arc<dyn MediaCommandHandler>>,
+    config: AppConfig,
+    device_info: DeviceInfo,
+    options: BundleOptions,
 ) -> Result<Arc<MistConnect>, StartupError> {
-    let blobs_ext = BlobsExtension::new(storage.join("blobs"));
-    let blobs = blobs_ext.service();
-    let notifications_ext =
-        NotificationsExtension::new(Arc::clone(&blobs), storage.join("notifications"));
-    let clipboard_ext = ClipboardExtension::new(Arc::clone(&blobs), storage.join("clipboard"));
-    let files_ext = FilesExtension::new(Arc::clone(&blobs), None);
-    let media_ext = MediaExtension::new(Arc::clone(&blobs));
-    let vault_ext = VaultExtension::new(Arc::clone(&blobs), storage.join("docs"));
-    let notifications = notifications_ext.channel();
-    let clipboard = clipboard_ext.clipboard();
-    let files = files_ext.files();
-    let media = media_ext.media();
-    let vaults = vault_ext.vaults();
-    let resolver = vault_ext.resolver();
-    if let Some(handler) = handler {
-        media_ext.set_media_command_handler(handler);
-    }
-    let factory = factory
-        .extension(Arc::clone(&blobs_ext) as Arc<dyn mist_sdk::Extension>)
-        .extension(Arc::clone(&notifications_ext) as Arc<dyn mist_sdk::Extension>)
-        .extension(Arc::clone(&clipboard_ext) as Arc<dyn mist_sdk::Extension>)
-        .extension(Arc::clone(&files_ext) as Arc<dyn mist_sdk::Extension>)
-        .extension(Arc::clone(&media_ext) as Arc<dyn mist_sdk::Extension>)
-        .extension(Arc::clone(&vault_ext) as Arc<dyn mist_sdk::Extension>);
-    let runtime = factory.create().await?;
-    Ok(Arc::new(MistConnect {
-        runtime,
-        notifications,
-        clipboard,
-        media,
-        files,
-        vaults,
-        resolver,
-        _blobs_ext: blobs_ext,
-        _notifications_ext: notifications_ext,
-        _clipboard_ext: clipboard_ext,
-        _files_ext: files_ext,
-        _media_ext: media_ext,
-        _vault_ext: vault_ext,
-    }))
+    let bundle = MistBundle::create(config, device_info, options).await?;
+    let (runtime, services) = bundle.into_parts();
+    Ok(Arc::new(MistConnect { runtime, services }))
 }
 
 /// Creates the default composed runtime.
@@ -163,9 +118,7 @@ pub async fn create_mist_connect(
     config: AppConfig,
     device_info: DeviceInfo,
 ) -> Result<Arc<MistConnect>, StartupError> {
-    let storage = PathBuf::from(&config.state_directory);
-    let factory = MistFactory::new(config, device_info)?;
-    compose(&storage, factory, None).await
+    compose(config, device_info, BundleOptions::full()).await
 }
 
 /// Creates the composed runtime with a media command handler and an
@@ -183,10 +136,10 @@ pub async fn create_mist_connect_with_media_and_secrets(
     handler: Box<dyn MediaCommandHandler>,
     secret_store: Box<dyn SecretStore>,
 ) -> Result<Arc<MistConnect>, StartupError> {
-    let storage = PathBuf::from(&config.state_directory);
-    let factory =
-        MistFactory::new(config, device_info)?.secrets_with_fallback(Arc::from(secret_store));
-    compose(&storage, factory, Some(Arc::from(handler))).await
+    let mut options = BundleOptions::full();
+    options.media_command_handler = Some(Arc::from(handler));
+    options.secret_store = Some(Arc::from(secret_store));
+    compose(config, device_info, options).await
 }
 
 /// Creates the composed runtime with an embedder-supplied primary secret
@@ -202,10 +155,9 @@ pub async fn create_mist_connect_with_secrets(
     device_info: DeviceInfo,
     secret_store: Box<dyn SecretStore>,
 ) -> Result<Arc<MistConnect>, StartupError> {
-    let storage = PathBuf::from(&config.state_directory);
-    let factory =
-        MistFactory::new(config, device_info)?.secrets_with_fallback(Arc::from(secret_store));
-    compose(&storage, factory, None).await
+    let mut options = BundleOptions::full();
+    options.secret_store = Some(Arc::from(secret_store));
+    compose(config, device_info, options).await
 }
 
 /// Creates the composed runtime with a media command handler attached.
@@ -220,9 +172,9 @@ pub async fn create_mist_connect_with_media(
     device_info: DeviceInfo,
     handler: Box<dyn MediaCommandHandler>,
 ) -> Result<Arc<MistConnect>, StartupError> {
-    let storage = PathBuf::from(&config.state_directory);
-    let factory = MistFactory::new(config, device_info)?;
-    compose(&storage, factory, Some(Arc::from(handler))).await
+    let mut options = BundleOptions::full();
+    options.media_command_handler = Some(Arc::from(handler));
+    compose(config, device_info, options).await
 }
 
 #[cfg(feature = "ffi")]

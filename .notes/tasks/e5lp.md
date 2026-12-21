@@ -3,7 +3,7 @@ title: 3.1 Shared composition bundle + extension ownership/service lookup
 tags:
 - kind/task
 - priority/medium
-- status/todo
+- status/done
 ---
 3.1 Scope: Extract one reusable composition bundle used by FFI and Linux, remove duplicate concrete extension fields from MistConnect, and remove VaultExtension::into_handle ownership hack.
 
@@ -19,3 +19,9 @@ Decisions needed:
 - D3.1d Inbox default: FFI currently passes None for files inbox while Linux passes state/inbox; should the default bundle make inbox configurable/consistent?
 
 Deliverable: shared bundle used by FFI+Linux; into_handle removed; check/tests clean.
+
+## Progress (2026-12-21)
+
+- Added `extensions/mist-bundle` (`mist-bundle`) with `PluginSelection`, `BundleOptions`, `Services`, and `MistBundle::create`: builds the runtime via the facade, composes selected extensions from AppConfig.state_directory, injects media provider/handler/secret-store/platform-secrets options, and returns service handles.
+- FFI `MistConnect` and Linux `App` now use the shared bundle; duplicate `_*_ext` fields and `VaultExtension::into_handle` removed. Dependent plugins auto-include blobs.
+- Verified workspace check/clippy/test.

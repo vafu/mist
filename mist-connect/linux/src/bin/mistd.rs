@@ -6,16 +6,14 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use futures_util::StreamExt;
-use mist::{MistFactory, MistRuntime};
-use mist_ext_blobs::BlobsExtension;
-use mist_ext_clipboard::{Clipboard, ClipboardContent, ClipboardExtension};
-use mist_ext_files::{FileTransfer, FilesExtension};
-use mist_ext_media::{Media, MediaCommand, MediaExtension};
+use mist::MistRuntime;
+use mist_bundle::{BundleOptions, MistBundle, PluginSelection};
+use mist_ext_clipboard::{Clipboard, ClipboardContent};
+use mist_ext_files::FileTransfer;
+use mist_ext_media::{Media, MediaCommand};
 use mist_ext_notifications::{
     Notification, NotificationAction, NotificationChannel, NotificationImage, NotificationKind,
-    NotificationsExtension,
 };
-use mist_ext_vault::VaultExtension;
 use mist_linux::clipboard::{LocalClipboardProvider, WaylandClipboard};
 use mist_linux::identity::{NOTIFICATION_APP_NAME, NOTIFICATION_ID_PREFIX, app_config};
 use mist_linux::media::{MprisMedia, MprisPublisher};
@@ -48,7 +46,6 @@ struct App {
     clipboard: Arc<dyn Clipboard>,
     media: Arc<dyn Media>,
     files: Arc<dyn FileTransfer>,
-    _vaults: Arc<VaultExtension>,
 }
 
 impl std::fmt::Debug for App {
@@ -64,7 +61,6 @@ impl App {
         clipboard: Arc<dyn Clipboard>,
         media: Arc<dyn Media>,
         files: Arc<dyn FileTransfer>,
-        vaults: Arc<VaultExtension>,
     ) -> Self {
         Self {
             runtime,
@@ -72,7 +68,6 @@ impl App {
             clipboard,
             media,
             files,
-            _vaults: vaults,
         }
     }
 
@@ -353,39 +348,26 @@ async fn run() -> Result<(), Box<dyn Error + Send + Sync>> {
     let mpris = MprisMedia::new().await.ok();
     let config = app_config()?;
     let state = PathBuf::from(&config.state_directory);
-    let blobs_ext = BlobsExtension::new(state.join("blobs"));
-    let blobs = blobs_ext.service();
-    let notifications_ext =
-        NotificationsExtension::new(Arc::clone(&blobs), state.join("notifications"));
-    let clipboard_ext = ClipboardExtension::new(Arc::clone(&blobs), state.join("clipboard"));
-    let files_ext = FilesExtension::new(Arc::clone(&blobs), Some(state.join("inbox")));
-    let media_ext = MediaExtension::new(Arc::clone(&blobs));
-    let vaults = VaultExtension::new(Arc::clone(&blobs), state.join("docs"));
-    let notifications = notifications_ext.channel();
-    let clipboard = clipboard_ext.clipboard();
-    let files = files_ext.files();
-    let media = media_ext.media();
-    if let Some(mpris) = mpris.as_ref() {
-        let mpris: Arc<dyn mist_ext_media::MediaProvider> = mpris.clone();
-        media_ext.attach_media(&mpris);
-    }
-    let factory = MistFactory::new(config, local_device_info())?.platform_secrets();
-    let factory = factory
-        .extension(Arc::clone(&blobs_ext) as Arc<dyn mist_sdk::Extension>)
-        .extension(Arc::clone(&notifications_ext) as Arc<dyn mist_sdk::Extension>)
-        .extension(Arc::clone(&clipboard_ext) as Arc<dyn mist_sdk::Extension>)
-        .extension(Arc::clone(&files_ext) as Arc<dyn mist_sdk::Extension>)
-        .extension(Arc::clone(&media_ext) as Arc<dyn mist_sdk::Extension>)
-        .extension(Arc::clone(&vaults) as Arc<dyn mist_sdk::Extension>);
-    let runtime = factory.create().await?;
-    let runtime = Arc::new(App::new(
-        runtime,
-        notifications,
-        clipboard,
-        media,
-        files,
-        vaults.into_handle(),
-    ));
+    let media_provider: Option<Arc<dyn mist_ext_media::MediaProvider>> =
+        mpris.map(|mpris| mpris as Arc<dyn mist_ext_media::MediaProvider>);
+    let options = BundleOptions {
+        plugins: PluginSelection::all(),
+        files_inbox: Some(state.join("inbox")),
+        media_provider,
+        platform_secrets: true,
+        ..BundleOptions::default()
+    };
+    let bundle = MistBundle::create(config, local_device_info(), options).await?;
+    let (runtime, services) = bundle.into_parts();
+    let notifications = services
+        .notifications
+        .ok_or("default bundle is missing notifications")?;
+    let clipboard = services
+        .clipboard
+        .ok_or("default bundle is missing clipboard")?;
+    let files = services.files.ok_or("default bundle is missing files")?;
+    let media = services.media.ok_or("default bundle is missing media")?;
+    let runtime = Arc::new(App::new(runtime, notifications, clipboard, media, files));
     let connection = Connection::session().await?;
     connection.request_name(BUS_NAME).await?;
     let (shutdown, mut shutdown_rx) = watch::channel(false);

@@ -2630,6 +2630,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "mist-bundle"
+version = "0.1.0"
+dependencies = [
+ "mist",
+ "mist-ext-blobs",
+ "mist-ext-clipboard",
+ "mist-ext-files",
+ "mist-ext-media",
+ "mist-ext-notifications",
+ "mist-ext-vault",
+ "mist-sdk",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
 name = "mist-cli"
 version = "0.1.0"
 dependencies = [
@@ -2638,6 +2654,7 @@ dependencies = [
  "image",
  "iroh",
  "mist",
+ "mist-bundle",
  "mist-ext-blobs",
  "mist-ext-clipboard",
  "mist-ext-files",
@@ -2660,6 +2677,7 @@ version = "0.1.0"
 dependencies = [
  "async-trait",
  "mist",
+ "mist-bundle",
  "mist-ext-blobs",
  "mist-ext-clipboard",
  "mist-ext-files",

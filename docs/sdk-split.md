@@ -13,6 +13,7 @@ extensions/
   mist-ext-media/
   mist-ext-files/
   mist-ext-vault/
+  mist-bundle/          shared composition bundle + service handles (ffi/linux)
 mist-connect/
   linux/               former apps/cli (mist + mistd)
   mobile/              former apps/mobile (KMP Android)

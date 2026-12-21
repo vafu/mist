@@ -9,6 +9,7 @@ members = [
     "extensions/mist-ext-files",
     "extensions/mist-ext-media",
     "extensions/mist-ext-vault",
+    "extensions/mist-bundle",
     "mist-connect/linux",
     "mist-connect/ffi",
 ]

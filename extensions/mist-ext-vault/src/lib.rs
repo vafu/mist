@@ -138,14 +138,6 @@ pub struct VaultExtension {
 }
 
 impl VaultExtension {
-    /// Returns an owned handle to this extension for storage by hosts.
-    #[must_use]
-    pub fn into_handle(self: &Arc<Self>) -> Arc<Self> {
-        Arc::clone(self)
-    }
-}
-
-impl VaultExtension {
     #[must_use]
     pub fn new(blobs: Arc<dyn BlobService>, docs_directory: PathBuf) -> Arc<Self> {
         let shared = Arc::new(Shared::new(blobs, docs_directory));
