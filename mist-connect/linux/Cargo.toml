@@ -24,7 +24,7 @@ futures-util.workspace = true
 iroh.workspace = true
 image.workspace = true
 mist-sdk = { path = "../../core/mist-sdk" }
-mist-core = { path = "../../core/mist-core" }
+mist = { path = "../../core/mist" }
 mist-ext-blobs = { path = "../../extensions/mist-ext-blobs" }
 mist-ext-notifications = { path = "../../extensions/mist-ext-notifications" }
 mist-ext-clipboard = { path = "../../extensions/mist-ext-clipboard" }

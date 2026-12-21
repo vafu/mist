@@ -4,7 +4,8 @@ Target architecture:
 
 ```text
 core/mist-core/        private runtime (endpoint, storage, pairing, devices, channels, protocols, executor)
-core/mist-sdk/         public Rust API + optional UniFFI (ffi feature); replaces mist-app-contract
+core/mist-sdk/         public Rust/UniFFI contract types + traits (AppConfig, SecretStore, error types)
+core/mist/             public runtime facade for embedders (MistFactory, MistRuntime, StartupError)
 extensions/
   mist-ext-blobs/       blob store + iroh-blobs ALPN + BlobService seam
   mist-ext-notifications/

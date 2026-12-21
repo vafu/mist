@@ -2635,7 +2635,7 @@ dependencies = [
  "futures-util",
  "image",
  "iroh",
- "mist-core",
+ "mist",
  "mist-ext-blobs",
  "mist-ext-clipboard",
  "mist-ext-files",
@@ -2657,7 +2657,7 @@ name = "mist-connect-ffi"
 version = "0.1.0"
 dependencies = [
  "async-trait",
- "mist-core",
+ "mist",
  "mist-ext-blobs",
  "mist-ext-clipboard",
  "mist-ext-files",
@@ -2665,7 +2665,6 @@ dependencies = [
  "mist-ext-notifications",
  "mist-ext-vault",
  "mist-sdk",
- "thiserror 1.0.69",
  "uniffi",
 ]
 

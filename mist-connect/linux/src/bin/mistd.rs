@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use futures_util::StreamExt;
-use mist_core::host::{MistFactory, MistRuntime};
+use mist::{MistFactory, MistRuntime};
 use mist_ext_blobs::BlobsExtension;
 use mist_ext_clipboard::{Clipboard, ClipboardContent, ClipboardExtension};
 use mist_ext_files::{FileTransfer, FilesExtension};

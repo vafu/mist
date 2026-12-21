@@ -3,16 +3,14 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use mist_core::host::{MistFactory, MistRuntime};
+use mist::{MistFactory, MistRuntime, ShutdownError, StartupError};
 use mist_ext_blobs::BlobsExtension;
 use mist_ext_clipboard::{Clipboard, ClipboardExtension};
 use mist_ext_files::{FileTransfer, FilesExtension};
 use mist_ext_media::{Media, MediaCommandHandler, MediaExtension};
 use mist_ext_notifications::{NotificationChannel, NotificationsExtension};
 use mist_ext_vault::{VaultExtension, VaultResolver, Vaults};
-use mist_sdk::{
-    AppConfig, DeviceInfo, DeviceManager, Pairing, SecretStore, ShutdownError, StartupError,
-};
+use mist_sdk::{AppConfig, DeviceInfo, DeviceManager, Pairing, SecretStore};
 
 /// Composed Mist runtime with every default extension attached.
 #[cfg_attr(feature = "ffi", derive(uniffi::Object))]
