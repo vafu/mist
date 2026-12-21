@@ -16,7 +16,9 @@ use iroh_replica::crypto::VaultKey;
 use iroh_replica::iroh_backend::IrohNode;
 use iroh_replica::{Vault as ReplicaVault, VaultAccess as ReplicaAccess, VaultId, VaultTicket};
 use mist_ext_blobs::{BlobService, ReplicaNode};
-use mist_sdk::{ChannelHandler, DeviceInfo, Extension, Host, HostError, ProtocolHandler};
+use mist_sdk::{
+    ChannelError, ChannelHandler, DeviceInfo, Extension, Host, HostError, ProtocolHandler,
+};
 use prost::Message;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -702,21 +704,25 @@ struct VaultHandler {
 
 #[async_trait]
 impl ChannelHandler for VaultHandler {
-    async fn handle_frame(&self, _source: String, _payload: Vec<u8>) -> Result<(), String> {
-        Err("vault channel requires request/response".to_owned())
+    async fn handle_frame(&self, _source: String, _payload: Vec<u8>) -> Result<(), ChannelError> {
+        Err("vault channel requires request/response".to_owned().into())
     }
 
-    async fn handle_request(&self, _source: String, payload: Vec<u8>) -> Result<Vec<u8>, String> {
+    async fn handle_request(
+        &self,
+        _source: String,
+        payload: Vec<u8>,
+    ) -> Result<Vec<u8>, ChannelError> {
         let frame =
             wire::VaultFrame::decode(payload.as_slice()).map_err(|error| error.to_string())?;
         let Some(wire::vault_frame::Body::Grant(grant)) = frame.body else {
-            return Err("unexpected vault frame".to_owned());
+            return Err("unexpected vault frame".to_owned().into());
         };
         let host = self.shared.host().map_err(|error| error.to_string())?;
         let access =
             decode_access(grant.access).ok_or_else(|| "unknown vault access".to_owned())?;
         if grant.vault_id.is_empty() || grant.ticket.is_empty() {
-            return Err("vault grant is incomplete".to_owned());
+            return Err("vault grant is incomplete".to_owned().into());
         }
         let key_bytes: [u8; 32] = grant.key.try_into().map_err(|bytes: Vec<u8>| {
             format!("vault key has {} bytes instead of 32", bytes.len())
@@ -727,7 +733,7 @@ impl ChannelHandler for VaultHandler {
             .await
             .map_err(|error| format!("failed to join vault: {error}"))?;
         if replica.vault_id().as_str() != grant.vault_id {
-            return Err("vault id does not match ticket".to_owned());
+            return Err("vault id does not match ticket".to_owned().into());
         }
         let key = VaultKey::from_bytes(key_bytes);
         host.secret_set(format!("vault-key:{}", grant.vault_id), key_bytes.to_vec())

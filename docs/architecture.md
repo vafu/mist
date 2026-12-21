@@ -39,7 +39,7 @@ embedding app / FFI / Linux daemon
 - `Host` is the only runtime seam an extension sees: authenticated channel
   send/request, namespaced KV storage, secrets, device manager, and task
   spawning. Core never decodes extension payloads. Channels negotiate
-  `mist/ch/1/<name>` ALPNs; raw protocols register their own ALPNs and are
+  `mist/ch/2/<name>` ALPNs; raw protocols register their own ALPNs and are
   gated on a trusted, paired endpoint.
 
 ## Identity and persistence

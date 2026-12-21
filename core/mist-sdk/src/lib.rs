@@ -16,7 +16,10 @@ mod pairing;
 #[cfg(feature = "iroh")]
 mod protocol;
 
-pub use channel::{CHANNEL_ALPN_PREFIX, ChannelHandler, channel_alpn};
+pub use channel::{
+    CHANNEL_ALPN_PREFIX, CHANNEL_ENVELOPE_VERSION, ChannelError, ChannelErrorCode, ChannelHandler,
+    ChannelResponse, channel_alpn, decode_channel_response, encode_channel_response,
+};
 pub use config::{AppConfig, SecretStore, SecretStoreError};
 pub use device::{
     ConnectionTransport, DeviceClass, DeviceError, DeviceEvent, DeviceEventError, DeviceEventKind,

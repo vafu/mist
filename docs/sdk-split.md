@@ -24,7 +24,7 @@ Key decisions:
 
 - Capabilities are removed completely (no Capability types, storage, wire messages, D-Bus/CLI/UI).
 - Every feature is a separate extension crate: own `proto/`, `build.rs`, `ffi` cargo feature.
-- Channels: ALPN `mist/ch/1/<name>`, length-delimited protobuf payloads, core never decodes payloads.
+- Channels: ALPN `mist/ch/2/<name>`, length-delimited protobuf payloads, core never decodes payloads.
   - one-way frame on a uni stream (`send`)
   - request/response frame on a bi stream (`request` / `ChannelHandler::handle_request`)
   - inbound channel connections require a paired endpoint
@@ -85,7 +85,7 @@ Migration checklist:
   as UniFFI callbacks.
 - Extension descriptors are local composition metadata only (id, version,
   channels, protocols). Peers rely on paired trust + per-channel behavior; no
-  capability negotiation is re-introduced in this pass (`mist/ch/1/<name>` ALPN
+  capability negotiation is re-introduced in this pass (`mist/ch/2/<name>` ALPN
   versioning remains the compatibility boundary).
 
 ## Transport abstraction
@@ -117,3 +117,14 @@ Migration checklist:
   handle and `ExecutorHost::spawn`/`spawn_blocking` delegate to it. The SDK
   owns no process-global runtime (feature-gated `iroh` remains out of the core
   contract unless enabled).
+
+## Channel response envelope (v2)
+
+- Channel ALPN prefix is `mist/ch/2/<name>`. Bidirectional request streams use
+  an explicit `[version=1, status, ...]` envelope: `Ok` carries payload bytes,
+  `Err` carries a `ChannelErrorCode` + UTF-8 message. One-way frames remain
+  opaque length-delimited payloads; handler errors are logged by the runtime.
+- `ChannelHandler::handle_frame`/`handle_request` return typed `ChannelError`;
+  `Host::request` maps remote error envelopes to `HostError::RemoteError`
+  (distinct from transport failures) and rejects malformed envelopes as
+  transport errors.

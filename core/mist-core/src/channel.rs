@@ -1,13 +1,16 @@
 //! Extension channel registry and inbound channel connections.
 //!
-//! Each channel is negotiated on its own ALPN (`mist/ch/1/<name>`). Payloads
+//! Each channel is negotiated on its own ALPN (`mist/ch/2/<name>`). Payloads
 //! are opaque length-delimited frames; the core runtime never decodes them.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use iroh::endpoint::Connection;
-use mist_sdk::{CHANNEL_ALPN_PREFIX, ChannelHandler, HostError, channel_alpn};
+use mist_sdk::{
+    CHANNEL_ALPN_PREFIX, ChannelHandler, ChannelResponse, HostError, channel_alpn,
+    encode_channel_response,
+};
 
 use crate::protocol::{read_channel_frame, write_channel_frame};
 use crate::runtime::Session;
@@ -83,21 +86,22 @@ pub(crate) async fn accept_channel_connection(session: Arc<Session>, connection:
             inbound = connection.accept_uni() => {
                 let Ok(mut recv) = inbound else { break };
                 let Ok(payload) = read_channel_frame(&mut recv).await else { break };
-                let _ = handler.handle_frame(source_id.clone(), payload).await;
+                if let Err(error) = handler.handle_frame(source_id.clone(), payload).await {
+                    eprintln!(
+                        "mist-core: channel frame from {source_id} rejected ({:?}): {}",
+                        error.code, error.message
+                    );
+                }
             }
             inbound = connection.accept_bi() => {
                 let Ok((mut send, mut recv)) = inbound else { break };
                 let Ok(payload) = read_channel_frame(&mut recv).await else { break };
-                match handler.handle_request(source_id.clone(), payload).await {
-                    Ok(bytes) => {
-                        let _ = write_channel_frame(&mut send, &bytes).await;
-                        let _ = send.finish();
-                    }
-                    Err(reason) => {
-                        let _ = write_channel_frame(&mut send, reason.as_bytes()).await;
-                        let _ = send.finish();
-                    }
-                }
+                let response = match handler.handle_request(source_id.clone(), payload).await {
+                    Ok(bytes) => ChannelResponse::Ok(bytes),
+                    Err(error) => ChannelResponse::Err(error),
+                };
+                let _ = write_channel_frame(&mut send, &encode_channel_response(&response)).await;
+                let _ = send.finish();
                 let _ = send.stopped().await;
             }
             _ = connection.closed() => break,

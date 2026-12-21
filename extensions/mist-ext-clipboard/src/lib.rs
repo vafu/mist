@@ -16,7 +16,7 @@ use async_trait::async_trait;
 use iroh_blobs::Hash;
 use iroh_blobs::ticket::BlobTicket;
 use mist_ext_blobs::{BlobService, LeasedBlob};
-use mist_sdk::{ChannelHandler, DeviceInfo, Extension, Host};
+use mist_sdk::{ChannelError, ChannelHandler, DeviceInfo, Extension, Host};
 use prost::Message;
 use thiserror::Error;
 use tokio::sync::{Mutex as AsyncMutex, broadcast};
@@ -409,7 +409,7 @@ struct ClipboardHandler {
 
 #[async_trait]
 impl ChannelHandler for ClipboardHandler {
-    async fn handle_frame(&self, source: String, payload: Vec<u8>) -> Result<(), String> {
+    async fn handle_frame(&self, source: String, payload: Vec<u8>) -> Result<(), ChannelError> {
         let item =
             wire::ClipboardItem::decode(payload.as_slice()).map_err(|error| error.to_string())?;
         let host = self.shared.host().map_err(|error| error.to_string())?;
@@ -428,7 +428,7 @@ impl ChannelHandler for ClipboardHandler {
                     || text.text.is_empty()
                     || text.text.len() > MAX_CLIPBOARD_TEXT_BYTES
                 {
-                    return Err("invalid clipboard text".to_owned());
+                    return Err("invalid clipboard text".to_owned().into());
                 }
                 let fingerprint = text_fingerprint(&text.text);
                 (ClipboardContent::Text { text: text.text }, fingerprint)
@@ -437,7 +437,7 @@ impl ChannelHandler for ClipboardHandler {
                 let ticket = BlobTicket::from_str(&blob.ticket)
                     .map_err(|_| "invalid clipboard blob ticket".to_owned())?;
                 if ticket.recursive() || ticket.hash().as_bytes() != blob.sha256.as_slice() {
-                    return Err("invalid clipboard blob ticket".to_owned());
+                    return Err("invalid clipboard blob ticket".to_owned().into());
                 }
                 let hash = ticket.hash();
                 let hex = hash.to_hex();
@@ -464,7 +464,7 @@ impl ChannelHandler for ClipboardHandler {
                     *hash.as_bytes(),
                 )
             }
-            None => return Err("empty clipboard payload".to_owned()),
+            None => return Err("empty clipboard payload".to_owned().into()),
         };
         self.shared.remember_received(content_id);
         let _ = self.shared.events.send(ReceivedClipboard {

@@ -14,7 +14,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use async_trait::async_trait;
 use iroh_blobs::ticket::BlobTicket;
 use mist_ext_blobs::{BlobService, LeasedBlob};
-use mist_sdk::{ChannelHandler, DeviceInfo, Extension, Host};
+use mist_sdk::{ChannelError, ChannelHandler, DeviceInfo, Extension, Host};
 use prost::Message;
 use thiserror::Error;
 use tokio::sync::{Mutex as AsyncMutex, broadcast};
@@ -456,14 +456,16 @@ struct FilesHandler {
 
 #[async_trait]
 impl ChannelHandler for FilesHandler {
-    async fn handle_frame(&self, source: String, payload: Vec<u8>) -> Result<(), String> {
+    async fn handle_frame(&self, source: String, payload: Vec<u8>) -> Result<(), ChannelError> {
         let offer =
             wire::FileOffer::decode(payload.as_slice()).map_err(|error| error.to_string())?;
         let offer = decode_offer(offer).map_err(|error| error.to_string())?;
         let ticket = BlobTicket::from_str(&offer.ticket)
             .map_err(|_| "invalid file offer ticket".to_owned())?;
         if ticket.addr().id.to_string() != source {
-            return Err("file offer is not from the sending endpoint".to_owned());
+            return Err("file offer is not from the sending endpoint"
+                .to_owned()
+                .into());
         }
         let host = self.shared.host().map_err(|error| error.to_string())?;
         let source_device = host.device_manager().get(source.clone()).map_or_else(

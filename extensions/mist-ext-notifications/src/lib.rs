@@ -15,7 +15,7 @@ use async_trait::async_trait;
 use iroh_blobs::Hash;
 use iroh_blobs::ticket::BlobTicket;
 use mist_ext_blobs::{BlobService, LeasedBlob};
-use mist_sdk::{ChannelHandler, DeviceInfo, Extension, Host};
+use mist_sdk::{ChannelError, ChannelHandler, DeviceInfo, Extension, Host};
 use prost::Message;
 use thiserror::Error;
 use tokio::sync::broadcast;
@@ -679,7 +679,7 @@ impl NotificationConsumedStream for ConsumedStream {
 
 #[async_trait]
 impl ChannelHandler for NotificationsHandler {
-    async fn handle_frame(&self, source: String, payload: Vec<u8>) -> Result<(), String> {
+    async fn handle_frame(&self, source: String, payload: Vec<u8>) -> Result<(), ChannelError> {
         let frame = wire::NotificationFrame::decode(payload.as_slice())
             .map_err(|error| error.to_string())?;
         let body = frame

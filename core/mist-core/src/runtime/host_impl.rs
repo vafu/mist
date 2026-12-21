@@ -8,8 +8,8 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use iroh::EndpointId;
 use mist_sdk::{
-    ChannelHandler, ChannelHost, DeviceInfo, DeviceManager, ExecutorHost, Host, HostError,
-    IrohTransportHost, KvHost, ProtocolHandler, SecretHost,
+    ChannelHandler, ChannelHost, ChannelResponse, DeviceInfo, DeviceManager, ExecutorHost, Host,
+    HostError, IrohTransportHost, KvHost, ProtocolHandler, SecretHost, decode_channel_response,
 };
 
 use crate::protocol::{read_channel_frame, write_channel_frame};
@@ -61,6 +61,20 @@ fn storage_error(error: &crate::storage::StoreError) -> HostError {
 fn transport_error(error: impl std::fmt::Display) -> HostError {
     HostError::Transport {
         reason: error.to_string(),
+    }
+}
+
+fn decode_response(channel: String, response: Vec<u8>) -> Result<Vec<u8>, HostError> {
+    match decode_channel_response(&response) {
+        Ok(ChannelResponse::Ok(payload)) => Ok(payload),
+        Ok(ChannelResponse::Err(error)) => Err(HostError::RemoteError {
+            channel,
+            code: error.code,
+            message: error.message,
+        }),
+        Err(error) => Err(HostError::Transport {
+            reason: format!("invalid channel response: {}", error.message),
+        }),
     }
 }
 
@@ -137,7 +151,7 @@ impl ChannelHost for RuntimeHost {
             .await
             .map_err(transport_error)?;
         connection.close(0u32.into(), b"request complete");
-        Ok(response)
+        decode_response(channel, response)
     }
 
     fn cancel_pending(&self, endpoint_id: String, channel: String, tag: String) {
@@ -227,5 +241,41 @@ impl IrohTransportHost for RuntimeIrohTransport {
         handler: Arc<dyn ProtocolHandler>,
     ) -> Result<(), HostError> {
         self.session.attach_protocol(alpn, handler)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::decode_response;
+    use mist_sdk::{
+        ChannelError, ChannelErrorCode, ChannelResponse, HostError, encode_channel_response,
+    };
+
+    #[test]
+    fn decode_response_distinguishes_payload_and_remote_error() {
+        let ok = encode_channel_response(&ChannelResponse::Ok(b"ok".to_vec()));
+        assert_eq!(decode_response("files".to_owned(), ok).unwrap(), b"ok");
+
+        let rejected = encode_channel_response(&ChannelResponse::Err(ChannelError::new(
+            ChannelErrorCode::Rejected,
+            "no access",
+        )));
+        match decode_response("vault".to_owned(), rejected).unwrap_err() {
+            HostError::RemoteError {
+                channel,
+                code,
+                message,
+            } => {
+                assert_eq!(channel, "vault");
+                assert_eq!(code, ChannelErrorCode::Rejected);
+                assert_eq!(message, "no access");
+            }
+            other => panic!("unexpected error: {other:?}"),
+        }
+
+        assert!(matches!(
+            decode_response("files".to_owned(), vec![]).unwrap_err(),
+            HostError::Transport { .. }
+        ));
     }
 }

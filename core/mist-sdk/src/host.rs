@@ -6,7 +6,7 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use thiserror::Error;
 
-use crate::{ChannelHandler, DeviceInfo, DeviceManager};
+use crate::{ChannelErrorCode, ChannelHandler, DeviceInfo, DeviceManager};
 
 /// Failure while an extension calls into the runtime host.
 #[derive(Debug, Error)]
@@ -25,6 +25,12 @@ pub enum HostError {
     Closed,
     #[error("extension {name} is already attached")]
     AlreadyAttached { name: String },
+    #[error("channel {channel} request failed ({code:?}): {message}")]
+    RemoteError {
+        channel: String,
+        code: ChannelErrorCode,
+        message: String,
+    },
     #[error("storage failed: {reason}")]
     Storage { reason: String },
     #[error("secret storage failed: {reason}")]

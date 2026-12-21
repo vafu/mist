@@ -3,7 +3,7 @@ title: 4.4 Channel response/error envelope
 tags:
 - kind/task
 - priority/medium
-- status/todo
+- status/done
 ---
 4.4 Scope: Replace stringly request errors with an explicit status/error envelope so Host::request distinguishes application errors from transport failures.
 
@@ -21,3 +21,10 @@ Decisions needed:
 - D4.4d One-way frames: return/log errors, add an error frame back, or keep best-effort with a logging hook?
 
 Deliverable: envelope + updated extensions + tests for ok/error/transport distinction.
+
+## Progress (2026-12-21)
+
+- Bumped channel ALPN to `mist/ch/2/<name>` and added SDK `ChannelErrorCode`/`ChannelError`/`ChannelResponse` with `encode_channel_response`/`decode_channel_response` (versioned status envelope).
+- `ChannelHandler::handle_frame`/`handle_request` now return typed `ChannelError`; core writes explicit Ok/Err envelopes and logs one-way frame rejections. `Host::request` decodes envelopes and returns new `HostError::RemoteError { channel, code, message }` distinct from transport errors.
+- Updated all extension handlers and added envelope round-trip/invalid-input tests plus core decode-response tests. Updated docs.
+- Verified workspace check/clippy/test.

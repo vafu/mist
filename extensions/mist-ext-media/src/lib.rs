@@ -13,7 +13,7 @@ use std::sync::{Arc, Mutex, PoisonError, RwLock};
 
 use async_trait::async_trait;
 use mist_ext_blobs::{BlobService, LeasedBlob};
-use mist_sdk::{ChannelHandler, DeviceInfo, Extension, Host};
+use mist_sdk::{ChannelError, ChannelHandler, DeviceInfo, Extension, Host};
 use prost::Message;
 use thiserror::Error;
 use tokio::sync::{Mutex as AsyncMutex, broadcast};
@@ -773,7 +773,7 @@ struct MediaHandler {
 
 #[async_trait]
 impl ChannelHandler for MediaHandler {
-    async fn handle_frame(&self, source: String, payload: Vec<u8>) -> Result<(), String> {
+    async fn handle_frame(&self, source: String, payload: Vec<u8>) -> Result<(), ChannelError> {
         let frame =
             wire::MediaFrame::decode(payload.as_slice()).map_err(|error| error.to_string())?;
         let host = self.shared.host().map_err(|error| error.to_string())?;
@@ -810,7 +810,7 @@ impl ChannelHandler for MediaHandler {
             }
             Some(wire::media_frame::Body::Command(request)) => {
                 let Some(command) = decode_command(request.command) else {
-                    return Err("unknown media command".to_owned());
+                    return Err("unknown media command".to_owned().into());
                 };
                 let provider = self
                     .shared
@@ -833,7 +833,7 @@ impl ChannelHandler for MediaHandler {
                 }
                 let _ = &host;
             }
-            None => return Err("empty media frame".to_owned()),
+            None => return Err("empty media frame".to_owned().into()),
         }
         Ok(())
     }
