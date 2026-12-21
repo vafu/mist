@@ -10,7 +10,7 @@ use mist_ext_files::{FileTransfer, FilesExtension};
 use mist_ext_media::{Media, MediaCommandHandler, MediaExtension};
 use mist_ext_notifications::{NotificationChannel, NotificationsExtension};
 use mist_ext_vault::{VaultExtension, VaultResolver, Vaults};
-use mist_sdk::{AppConfig, DeviceInfo, DeviceManager, Pairing};
+use mist_sdk::{AppConfig, DeviceInfo, DeviceManager, Pairing, SecretStore};
 use thiserror::Error;
 
 /// Failure while constructing a composed Mist runtime.
@@ -184,6 +184,46 @@ pub async fn create_mist_connect(
 ) -> Result<Arc<MistConnect>, StartupError> {
     let storage = PathBuf::from(&config.state_directory);
     let factory = MistFactory::new(config, device_info)?;
+    compose(&storage, factory, None).await
+}
+
+/// Creates the composed runtime with a media command handler and an
+/// embedder-supplied primary secret store (for example Android Keystore),
+/// falling back to the `SQLite` secrets table.
+///
+/// # Errors
+///
+/// Returns an error when the native executor, persistent state, or Iroh
+/// endpoint cannot initialize.
+#[cfg_attr(feature = "ffi", uniffi::export(async_runtime = "tokio"))]
+pub async fn create_mist_connect_with_media_and_secrets(
+    config: AppConfig,
+    device_info: DeviceInfo,
+    handler: Box<dyn MediaCommandHandler>,
+    secret_store: Box<dyn SecretStore>,
+) -> Result<Arc<MistConnect>, StartupError> {
+    let storage = PathBuf::from(&config.state_directory);
+    let factory =
+        MistFactory::new(config, device_info)?.secrets_with_fallback(Arc::from(secret_store));
+    compose(&storage, factory, Some(Arc::from(handler))).await
+}
+
+/// Creates the composed runtime with an embedder-supplied primary secret
+/// store (for example Android Keystore), falling back to `SQLite`.
+///
+/// # Errors
+///
+/// Returns an error when the native executor, persistent state, or Iroh
+/// endpoint cannot initialize.
+#[cfg_attr(feature = "ffi", uniffi::export(async_runtime = "tokio"))]
+pub async fn create_mist_connect_with_secrets(
+    config: AppConfig,
+    device_info: DeviceInfo,
+    secret_store: Box<dyn SecretStore>,
+) -> Result<Arc<MistConnect>, StartupError> {
+    let storage = PathBuf::from(&config.state_directory);
+    let factory =
+        MistFactory::new(config, device_info)?.secrets_with_fallback(Arc::from(secret_store));
     compose(&storage, factory, None).await
 }
 

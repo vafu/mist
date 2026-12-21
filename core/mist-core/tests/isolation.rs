@@ -20,28 +20,28 @@ impl MemorySecretStore {
 }
 
 impl SecretStore for MemorySecretStore {
-    fn get(&self, key: &str) -> Result<Option<Vec<u8>>, SecretStoreError> {
+    fn get(&self, key: String) -> Result<Option<Vec<u8>>, SecretStoreError> {
         Ok(self
             .entries
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .get(key)
+            .get(&key)
             .cloned())
     }
 
-    fn set(&self, key: &str, value: &[u8]) -> Result<(), SecretStoreError> {
+    fn set(&self, key: String, value: Vec<u8>) -> Result<(), SecretStoreError> {
         self.entries
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .insert(key.to_owned(), value.to_vec());
+            .insert(key, value);
         Ok(())
     }
 
-    fn delete(&self, key: &str) -> Result<(), SecretStoreError> {
+    fn delete(&self, key: String) -> Result<(), SecretStoreError> {
         self.entries
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .remove(key);
+            .remove(&key);
         Ok(())
     }
 }
@@ -132,8 +132,14 @@ async fn injected_stores_isolate_identities_state_and_secrets() {
             .unwrap(),
         Some(b"from-b".to_vec())
     );
-    assert_eq!(store_a.get("shared-key").unwrap(), Some(b"from-a".to_vec()));
-    assert_eq!(store_b.get("shared-key").unwrap(), Some(b"from-b".to_vec()));
+    assert_eq!(
+        store_a.get("shared-key".to_owned()).unwrap(),
+        Some(b"from-a".to_vec())
+    );
+    assert_eq!(
+        store_b.get("shared-key".to_owned()).unwrap(),
+        Some(b"from-b".to_vec())
+    );
 
     runtime_a.shutdown().await;
     runtime_b.shutdown().await;

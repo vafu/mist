@@ -9,7 +9,9 @@ use iroh::{Endpoint, RelayMode, SecretKey};
 use super::address_publisher::{LocalAddressPublisher, PublishedAddresses};
 use super::{MistError, MistRuntime};
 use crate::MIST_ALPN;
-use crate::secrets::{DEVICE_IDENTITY_KEY, SqliteSecretStore, platform_secret_store};
+use crate::secrets::{
+    DEVICE_IDENTITY_KEY, FallbackSecretStore, SqliteSecretStore, platform_secret_store,
+};
 use crate::storage::{SqliteStateStore, StateStore};
 use mist_sdk::{DeviceInfo, SecretStore, SecretStoreError};
 
@@ -67,6 +69,14 @@ impl MistBuilder {
 
     pub(crate) fn secrets(mut self, secrets: Arc<dyn SecretStore>) -> Self {
         self.secrets = Some(secrets);
+        self.platform_secrets = None;
+        self
+    }
+
+    pub(crate) fn secrets_with_fallback(mut self, primary: Arc<dyn SecretStore>) -> Self {
+        let fallback: Arc<dyn SecretStore> =
+            Arc::new(SqliteSecretStore::new(Arc::clone(&self.store)));
+        self.secrets = Some(Arc::new(FallbackSecretStore::new(primary, fallback)));
         self.platform_secrets = None;
         self
     }
@@ -136,7 +146,7 @@ fn load_or_generate_identity(
     secrets: &Arc<dyn SecretStore>,
     store: &Arc<dyn StateStore>,
 ) -> Result<SecretKey, MistError> {
-    if let Some(bytes) = secrets.get(DEVICE_IDENTITY_KEY)? {
+    if let Some(bytes) = secrets.get(DEVICE_IDENTITY_KEY.to_owned())? {
         let bytes: [u8; 32] =
             bytes
                 .try_into()
@@ -151,11 +161,11 @@ fn load_or_generate_identity(
         return Ok(SecretKey::from_bytes(&bytes));
     }
     if let Some(identity) = store.load_identity()? {
-        secrets.set(DEVICE_IDENTITY_KEY, &identity)?;
+        secrets.set(DEVICE_IDENTITY_KEY.to_owned(), identity.to_vec())?;
         let _ = store.delete_identity();
         return Ok(SecretKey::from_bytes(&identity));
     }
     let identity = SecretKey::generate().to_bytes();
-    secrets.set(DEVICE_IDENTITY_KEY, &identity)?;
+    secrets.set(DEVICE_IDENTITY_KEY.to_owned(), identity.to_vec())?;
     Ok(SecretKey::from_bytes(&identity))
 }

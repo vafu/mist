@@ -89,19 +89,15 @@ impl SecretServiceStore {
 }
 
 impl SecretStore for SecretServiceStore {
-    fn get(&self, key: &str) -> Result<Option<Vec<u8>>, SecretStoreError> {
-        let key = key.to_owned();
+    fn get(&self, key: String) -> Result<Option<Vec<u8>>, SecretStoreError> {
         self.send(|reply| Command::Get(key, reply))
     }
 
-    fn set(&self, key: &str, value: &[u8]) -> Result<(), SecretStoreError> {
-        let key = key.to_owned();
-        let value = value.to_vec();
+    fn set(&self, key: String, value: Vec<u8>) -> Result<(), SecretStoreError> {
         self.send(|reply| Command::Set(key, value, reply))
     }
 
-    fn delete(&self, key: &str) -> Result<(), SecretStoreError> {
-        let key = key.to_owned();
+    fn delete(&self, key: String) -> Result<(), SecretStoreError> {
         self.send(|reply| Command::Delete(key, reply))
     }
 }

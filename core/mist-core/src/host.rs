@@ -117,6 +117,15 @@ impl MistFactory {
         self
     }
 
+    /// Wraps an embedder-supplied primary secret store (for example an Android
+    /// Keystore callback) with the `SQLite` fallback store. Existing fallback
+    /// entries are migrated into the primary store on read/write.
+    #[must_use]
+    pub fn secrets_with_fallback(mut self, primary: Arc<dyn SecretStore>) -> Self {
+        self.builder = self.builder.secrets_with_fallback(primary);
+        self
+    }
+
     /// Registers an extension to attach once the runtime is bound.
     #[must_use]
     pub fn extension(mut self, extension: Arc<dyn Extension>) -> Self {

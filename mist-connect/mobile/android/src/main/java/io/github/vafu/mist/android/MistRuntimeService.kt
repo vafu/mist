@@ -33,7 +33,7 @@ import io.github.vafu.mist.sdk.Pairing
 import io.github.vafu.mist.sdk.PairingOffer
 import io.github.vafu.mist.sdk.Platform
 import io.github.vafu.mist.connect.MistConnect
-import io.github.vafu.mist.connect.createMistConnectWithMedia
+import io.github.vafu.mist.connect.createMistConnectWithMediaAndSecrets
 import java.io.File
 import java.io.IOException
 import kotlinx.coroutines.CoroutineScope
@@ -376,8 +376,9 @@ public class MistRuntimeService : Service() {
             secretNamespace = "io.github.vafu.mist",
             stateDirectory = filesDir.resolve("mist").absolutePath,
         )
+        val secretStore = AndroidSecretStore(applicationContext, appConfig.secretNamespace)
         runCatching {
-            createMistConnectWithMedia(
+            createMistConnectWithMediaAndSecrets(
                 appConfig,
                 DeviceInfo(
                     displayName = Build.MODEL,
@@ -385,6 +386,7 @@ public class MistRuntimeService : Service() {
                     platform = Platform.ANDROID,
                 ),
                 mediaHandler,
+                secretStore,
             )
         }.onSuccess { runtime ->
             app = runtime

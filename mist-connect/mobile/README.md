@@ -15,9 +15,11 @@ in `io.github.vafu.mist.connect`.
 
 `MistRuntimeService` builds the Android `AppConfig` once from its private
 files directory (`filesDir/mist`) with app id / secret namespace
-`io.github.vafu.mist`, and passes it to the FFI constructor. The OS keystore
-integration is provided by the platform secret-store path; SQLite remains the
-fallback.
+`io.github.vafu.mist`, and passes it to the FFI constructor together with
+`AndroidSecretStore`. `AndroidSecretStore` wraps each secret with a
+non-exportable Android Keystore AES-GCM key and stores ciphertext+IV in
+app-private SharedPreferences; the Rust runtime wraps it with the SQLite
+fallback store, so unavailable Keystore entries transparently use SQLite.
 
 The shared Compose UI consumes `MistController`, not a native runtime handle.
 On Android, `AndroidMistController` binds to `MistRuntimeService` in the

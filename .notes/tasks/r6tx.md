@@ -2,8 +2,11 @@
 title: Android Keystore-backed SecretStore
 tags:
 - priority/low
-- status/todo
 - kind/task
+- status/superseded
+superseded_by: tasks/xt0z.md
+stale_since: 2026-12-21
+reason: Folded into the Mist isolation subtask 1.7 (Android Keystore secret store).
 ---
 Android currently falls back to SqliteSecretStore (plaintext secrets table) because core/src/secrets/mod.rs platform_secret_store() only has a #[cfg(target_os = "linux")] branch and create_mist_app* in core/src/host.rs never enable platform secrets.
 

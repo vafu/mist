@@ -28,15 +28,27 @@ impl FallbackSecretStore {
 }
 
 impl SecretStore for FallbackSecretStore {
-    fn get(&self, key: &str) -> Result<Option<Vec<u8>>, SecretStoreError> {
-        match self.primary.get(key) {
-            Ok(Some(value)) => Ok(Some(value)),
-            Ok(None) | Err(_) => self.fallback.get(key),
+    fn get(&self, key: String) -> Result<Option<Vec<u8>>, SecretStoreError> {
+        match self.primary.get(key.clone()) {
+            Ok(Some(value)) => {
+                let _ = self.fallback.delete(key);
+                Ok(Some(value))
+            }
+            Ok(None) => {
+                let value = self.fallback.get(key.clone())?;
+                if let Some(bytes) = &value
+                    && self.primary.set(key.clone(), bytes.clone()).is_ok()
+                {
+                    let _ = self.fallback.delete(key);
+                }
+                Ok(value)
+            }
+            Err(_) => self.fallback.get(key),
         }
     }
 
-    fn set(&self, key: &str, value: &[u8]) -> Result<(), SecretStoreError> {
-        match self.primary.set(key, value) {
+    fn set(&self, key: String, value: Vec<u8>) -> Result<(), SecretStoreError> {
+        match self.primary.set(key.clone(), value.clone()) {
             Ok(()) => {
                 let _ = self.fallback.delete(key);
                 Ok(())
@@ -45,8 +57,8 @@ impl SecretStore for FallbackSecretStore {
         }
     }
 
-    fn delete(&self, key: &str) -> Result<(), SecretStoreError> {
-        let primary = self.primary.delete(key);
+    fn delete(&self, key: String) -> Result<(), SecretStoreError> {
+        let primary = self.primary.delete(key.clone());
         let fallback = self.fallback.delete(key);
         primary.or(fallback)
     }
@@ -66,5 +78,7 @@ pub(crate) fn platform_secret_store(
             return Arc::new(FallbackSecretStore::new(Arc::new(primary), fallback));
         }
     }
+    #[cfg(not(target_os = "linux"))]
+    let _ = service;
     fallback
 }

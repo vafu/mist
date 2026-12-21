@@ -198,7 +198,7 @@ impl Host for RuntimeHost {
     fn secret_get(&self, key: String) -> Result<Option<Vec<u8>>, HostError> {
         self.session
             .secrets()
-            .get(&key)
+            .get(key)
             .map_err(|error| HostError::Secret {
                 reason: error.to_string(),
             })
@@ -207,7 +207,7 @@ impl Host for RuntimeHost {
     fn secret_set(&self, key: String, value: Vec<u8>) -> Result<(), HostError> {
         self.session
             .secrets()
-            .set(&key, &value)
+            .set(key, value)
             .map_err(|error| HostError::Secret {
                 reason: error.to_string(),
             })
@@ -216,7 +216,7 @@ impl Host for RuntimeHost {
     fn secret_delete(&self, key: String) -> Result<(), HostError> {
         self.session
             .secrets()
-            .delete(&key)
+            .delete(key)
             .map_err(|error| HostError::Secret {
                 reason: error.to_string(),
             })

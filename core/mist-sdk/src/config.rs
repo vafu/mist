@@ -17,6 +17,7 @@ pub struct AppConfig {
 }
 
 /// Failure while reading or writing application secrets.
+#[cfg_attr(feature = "ffi", derive(uniffi::Error))]
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum SecretStoreError {
     /// The underlying secret store failed.
@@ -25,25 +26,26 @@ pub enum SecretStoreError {
 }
 
 /// Pluggable secret storage for device identity and extension secrets.
+#[cfg_attr(feature = "ffi", uniffi::export(callback_interface))]
 pub trait SecretStore: Send + Sync + std::fmt::Debug {
     /// Reads `key`, returning `None` when it is absent.
     ///
     /// # Errors
     ///
     /// Returns an error when the underlying store fails.
-    fn get(&self, key: &str) -> Result<Option<Vec<u8>>, SecretStoreError>;
+    fn get(&self, key: String) -> Result<Option<Vec<u8>>, SecretStoreError>;
 
     /// Writes `key` with `value`.
     ///
     /// # Errors
     ///
     /// Returns an error when the underlying store fails.
-    fn set(&self, key: &str, value: &[u8]) -> Result<(), SecretStoreError>;
+    fn set(&self, key: String, value: Vec<u8>) -> Result<(), SecretStoreError>;
 
     /// Deletes `key` if present.
     ///
     /// # Errors
     ///
     /// Returns an error when the underlying store fails.
-    fn delete(&self, key: &str) -> Result<(), SecretStoreError>;
+    fn delete(&self, key: String) -> Result<(), SecretStoreError>;
 }
