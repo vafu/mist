@@ -2620,6 +2620,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "mist"
+version = "0.1.0"
+dependencies = [
+ "mist-core",
+ "mist-sdk",
+]
+
+[[package]]
 name = "mist-cli"
 version = "0.1.0"
 dependencies = [

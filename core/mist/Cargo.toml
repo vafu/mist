@@ -1,0 +1,18 @@
+[package]
+name = "mist"
+description = "Public runtime facade for Mist embedding applications"
+edition.workspace = true
+rust-version.workspace = true
+version.workspace = true
+publish = false
+
+[lib]
+name = "mist"
+path = "src/lib.rs"
+
+[dependencies]
+mist-core = { path = "../mist-core" }
+mist-sdk = { path = "../mist-sdk" }
+
+[lints]
+workspace = true

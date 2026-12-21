@@ -1,5 +1,6 @@
 [workspace]
 members = [
+    "core/mist",
     "core/mist-core",
     "core/mist-sdk",
     "extensions/mist-ext-blobs",

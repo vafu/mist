@@ -3,7 +3,7 @@ title: 2.1 Facade crate placement and public runtime API
 tags:
 - kind/task
 - priority/medium
-- status/todo
+- status/done
 ---
 2.1 Scope: Decide where the stable runtime facade lives and expose the runtime construction API to embedding apps.
 
@@ -20,3 +20,9 @@ Decisions needed:
 - D2.1c Crate/package name and module paths (mist::host vs root re-export); does mist-sdk re-export anything from the facade?
 
 Deliverable: facade crate/module + imports updated; cargo check clean; docs note the dependency rule.
+
+## Progress (2026-12-21)
+
+- Added `core/mist` facade crate exposing `MistFactory`, `MistRuntime`, `StartupError`, and the SDK contract re-exports; embedders depend on `mist` instead of `mist-core`.
+- Public surface keeps the concrete runtime root plus builder hooks (`custom_transport`, `address_lookup`, `local_only`, `platform_secrets`, `secrets`, `secrets_with_fallback`, `extension`).
+- Verified workspace check/clippy/test.
