@@ -42,6 +42,9 @@ pub enum HostError {
 /// ([`Host::attach_protocol`]).
 #[async_trait]
 pub trait Host: Send + Sync + Debug {
+    /// Returns the embedding application identifier from [`crate::AppConfig`].
+    fn app_id(&self) -> String;
+
     /// Returns the stable local endpoint identifier.
     fn endpoint_id(&self) -> String;
 

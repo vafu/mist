@@ -4,17 +4,16 @@
 //! module is intentionally the only public seam that knows about Iroh host
 //! extensions or the on-disk state location.
 
-use std::path::Path;
+use std::path::PathBuf;
 use std::sync::Arc;
 
-use iroh::SecretKey;
 use iroh::address_lookup::AddressLookupBuilder;
 use iroh::endpoint::transports::CustomTransport;
-use mist_sdk::{DeviceInfo, Extension};
+use mist_sdk::{AppConfig, DeviceInfo, Extension, SecretStore};
 use thiserror::Error;
 
-use crate::runtime::MistBuilder;
 pub use crate::runtime::MistRuntime;
+use crate::runtime::{MistBuilder, MistError};
 use crate::storage::{SqliteStateStore, StateStore, StoredAddressLookup};
 
 /// Failure while opening persisted state or binding the native runtime.
@@ -37,49 +36,41 @@ pub enum StartupError {
 /// configure Iroh or the runtime before use.
 #[derive(Debug)]
 pub struct MistFactory {
+    config: AppConfig,
     builder: MistBuilder,
     extensions: Vec<Arc<dyn Extension>>,
 }
 
 impl MistFactory {
-    /// Opens `mist.sqlite3` below `storage_directory`, loading or creating the
-    /// stable local Iroh identity.
+    /// Opens `mist.sqlite3` below `config.state_directory` and prepares a
+    /// runtime for the embedding application described by `config`. The stable
+    /// local Iroh identity is loaded or created from the configured secret
+    /// store when the runtime binds.
     ///
     /// # Errors
     ///
     /// Existing corrupt identity or database state fails startup rather than
     /// silently rotating the device identity.
-    pub fn new(
-        storage_directory: impl AsRef<Path>,
-        device_info: DeviceInfo,
-    ) -> Result<Self, StartupError> {
-        let database_path = storage_directory.as_ref().join("mist.sqlite3");
+    pub fn new(config: AppConfig, device_info: DeviceInfo) -> Result<Self, StartupError> {
+        let state_directory = PathBuf::from(&config.state_directory);
+        std::fs::create_dir_all(&state_directory).map_err(|error| StartupError::Storage {
+            reason: format!(
+                "failed to create state directory {}: {error}",
+                state_directory.display()
+            ),
+        })?;
+        let database_path = state_directory.join("mist.sqlite3");
         let store: Arc<dyn StateStore> =
             Arc::new(SqliteStateStore::open(&database_path).map_err(|error| {
                 StartupError::Storage {
                     reason: error.to_string(),
                 }
             })?);
-        let identity = if let Some(identity) =
-            store
-                .load_identity()
-                .map_err(|error| StartupError::Storage {
-                    reason: error.to_string(),
-                })? {
-            identity
-        } else {
-            let identity = SecretKey::generate().to_bytes();
-            store
-                .save_identity(&identity)
-                .map_err(|error| StartupError::Storage {
-                    reason: error.to_string(),
-                })?;
-            identity
-        };
         let lookup = StoredAddressLookup::new(Arc::clone(&store));
         Ok(Self {
+            config: config.clone(),
             builder: MistBuilder::new(device_info)
-                .secret_key(SecretKey::from_bytes(&identity))
+                .app_id(config.app_id)
                 .address_lookup(lookup)
                 .state_store(store),
             extensions: Vec::new(),
@@ -107,11 +98,22 @@ impl MistFactory {
         self
     }
 
-    /// Uses the platform OS keystore for device and vault secrets, falling back
-    /// to the `SQLite` secrets table when the OS store is unavailable.
+    /// Uses the platform OS keystore for device and vault secrets under
+    /// [`AppConfig::secret_namespace`], falling back to the `SQLite` secrets
+    /// table when the OS store is unavailable.
     #[must_use]
     pub fn platform_secrets(mut self) -> Self {
-        self.builder = self.builder.platform_secrets();
+        self.builder = self
+            .builder
+            .platform_secrets(self.config.secret_namespace.clone());
+        self
+    }
+
+    /// Injects an explicit secret store instead of the platform or `SQLite`
+    /// store. Intended for embedding applications and isolation tests.
+    #[must_use]
+    pub fn secrets(mut self, secrets: Arc<dyn SecretStore>) -> Self {
+        self.builder = self.builder.secrets(secrets);
         self
     }
 
@@ -128,13 +130,7 @@ impl MistFactory {
     ///
     /// Returns an error if Iroh or persisted state cannot initialize.
     pub async fn create(self) -> Result<Arc<MistRuntime>, StartupError> {
-        let runtime = self
-            .builder
-            .bind()
-            .await
-            .map_err(|error| StartupError::Bind {
-                reason: error.to_string(),
-            })?;
+        let runtime = self.builder.bind().await.map_err(startup_error)?;
         for extension in self.extensions {
             runtime
                 .attach_extension(extension)
@@ -144,5 +140,22 @@ impl MistFactory {
                 })?;
         }
         Ok(runtime)
+    }
+}
+
+fn startup_error(error: MistError) -> StartupError {
+    match error {
+        MistError::Bind(error) => StartupError::Bind {
+            reason: error.to_string(),
+        },
+        MistError::Storage(error) => StartupError::Storage {
+            reason: error.to_string(),
+        },
+        MistError::Secret(error) => StartupError::Storage {
+            reason: error.to_string(),
+        },
+        MistError::Connect(_) | MistError::Accept(_) => StartupError::Bind {
+            reason: error.to_string(),
+        },
     }
 }

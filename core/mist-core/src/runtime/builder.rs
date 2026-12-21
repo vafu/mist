@@ -9,9 +9,9 @@ use iroh::{Endpoint, RelayMode, SecretKey};
 use super::address_publisher::{LocalAddressPublisher, PublishedAddresses};
 use super::{MistError, MistRuntime};
 use crate::MIST_ALPN;
-use crate::secrets::{SecretStore, SqliteSecretStore, platform_secret_store};
+use crate::secrets::{DEVICE_IDENTITY_KEY, SqliteSecretStore, platform_secret_store};
 use crate::storage::{SqliteStateStore, StateStore};
-use mist_sdk::DeviceInfo;
+use mist_sdk::{DeviceInfo, SecretStore, SecretStoreError};
 
 /// Configures the Iroh endpoint owned by a [`MistRuntime`].
 ///
@@ -21,11 +21,12 @@ use mist_sdk::DeviceInfo;
 #[derive(Debug)]
 pub struct MistBuilder {
     endpoint: Builder,
+    app_id: String,
     device_info: DeviceInfo,
     store: Arc<dyn StateStore>,
     local_addresses: tokio::sync::watch::Receiver<Option<PublishedAddresses>>,
     secrets: Option<Arc<dyn SecretStore>>,
-    use_platform_secrets: bool,
+    platform_secrets: Option<String>,
 }
 
 impl MistBuilder {
@@ -37,19 +38,20 @@ impl MistBuilder {
             endpoint: Endpoint::builder(presets::N0)
                 .alpns(vec![MIST_ALPN.to_vec()])
                 .address_lookup(publisher),
+            app_id: String::new(),
             device_info,
             store: Arc::new(
                 SqliteStateStore::in_memory().expect("in-memory SQLite initialization must work"),
             ),
             local_addresses,
             secrets: None,
-            use_platform_secrets: false,
+            platform_secrets: None,
         }
     }
 
-    pub(crate) fn platform_secrets(mut self) -> Self {
+    pub(crate) fn platform_secrets(mut self, service: impl Into<String>) -> Self {
         self.secrets = None;
-        self.use_platform_secrets = true;
+        self.platform_secrets = Some(service.into());
         self
     }
 
@@ -58,10 +60,14 @@ impl MistBuilder {
         self
     }
 
-    /// Uses an existing Iroh identity instead of generating a new one.
-    #[must_use]
-    pub fn secret_key(mut self, secret_key: SecretKey) -> Self {
-        self.endpoint = self.endpoint.secret_key(secret_key);
+    pub(crate) fn app_id(mut self, app_id: impl Into<String>) -> Self {
+        self.app_id = app_id.into();
+        self
+    }
+
+    pub(crate) fn secrets(mut self, secrets: Arc<dyn SecretStore>) -> Self {
+        self.secrets = Some(secrets);
+        self.platform_secrets = None;
         self
     }
 
@@ -72,7 +78,7 @@ impl MistBuilder {
     pub fn local_only(mut self) -> Self {
         self.endpoint = self.endpoint.relay_mode(RelayMode::Disabled);
         self.secrets = None;
-        self.use_platform_secrets = false;
+        self.platform_secrets = None;
         self
     }
 
@@ -97,20 +103,25 @@ impl MistBuilder {
     /// Returns [`MistError::Bind`] when Iroh cannot bind the configured
     /// endpoint.
     pub async fn bind(self) -> Result<Arc<MistRuntime>, MistError> {
-        let endpoint = self.endpoint.alpns(vec![MIST_ALPN.to_vec()]).bind().await?;
         let fallback: Arc<dyn SecretStore> =
             Arc::new(SqliteSecretStore::new(Arc::clone(&self.store)));
         let secrets = if let Some(secrets) = self.secrets {
             secrets
-        } else if self.use_platform_secrets {
-            let secrets = platform_secret_store(fallback);
-            migrate_identity(&secrets, &self.store);
-            secrets
+        } else if let Some(service) = self.platform_secrets {
+            platform_secret_store(fallback, &service)
         } else {
             fallback
         };
+        let identity = load_or_generate_identity(&secrets, &self.store)?;
+        let endpoint = self
+            .endpoint
+            .secret_key(identity)
+            .alpns(vec![MIST_ALPN.to_vec()])
+            .bind()
+            .await?;
         MistRuntime::from_endpoint(
             endpoint,
+            &self.app_id,
             &self.device_info,
             self.store,
             self.local_addresses,
@@ -120,21 +131,33 @@ impl MistBuilder {
     }
 }
 
-/// Moves a legacy `SQLite` identity into the platform secret store once.
-fn migrate_identity(secrets: &Arc<dyn SecretStore>, store: &Arc<dyn StateStore>) {
-    if matches!(
-        secrets.get(crate::secrets::DEVICE_IDENTITY_KEY),
-        Ok(Some(_))
-    ) {
-        return;
-    }
-    let Ok(Some(identity)) = store.load_identity() else {
-        return;
-    };
-    if secrets
-        .set(crate::secrets::DEVICE_IDENTITY_KEY, &identity)
-        .is_ok()
-    {
+/// Loads the local identity from the configured secret store, migrating a
+/// legacy `SQLite` identity once and generating a new one only when neither
+/// location holds one.
+fn load_or_generate_identity(
+    secrets: &Arc<dyn SecretStore>,
+    store: &Arc<dyn StateStore>,
+) -> Result<SecretKey, MistError> {
+    if let Some(bytes) = secrets.get(DEVICE_IDENTITY_KEY)? {
+        let bytes: [u8; 32] =
+            bytes
+                .try_into()
+                .map_err(|bytes: Vec<u8>| SecretStoreError::Failed {
+                    reason: format!(
+                        "stored device identity has {} bytes, expected 32",
+                        bytes.len()
+                    ),
+                })?;
+        // Drop any legacy plaintext copy once the secret store owns identity.
         let _ = store.delete_identity();
+        return Ok(SecretKey::from_bytes(&bytes));
     }
+    if let Some(identity) = store.load_identity()? {
+        secrets.set(DEVICE_IDENTITY_KEY, &identity)?;
+        let _ = store.delete_identity();
+        return Ok(SecretKey::from_bytes(&identity));
+    }
+    let identity = SecretKey::generate().to_bytes();
+    secrets.set(DEVICE_IDENTITY_KEY, &identity)?;
+    Ok(SecretKey::from_bytes(&identity))
 }

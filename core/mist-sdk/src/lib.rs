@@ -7,6 +7,7 @@
 //! feature protocols and payload formats.
 
 mod channel;
+mod config;
 mod device;
 pub mod executor;
 mod extension;
@@ -15,6 +16,7 @@ mod pairing;
 mod protocol;
 
 pub use channel::{CHANNEL_ALPN_PREFIX, ChannelHandler, channel_alpn};
+pub use config::{AppConfig, SecretStore, SecretStoreError};
 pub use device::{
     ConnectionTransport, DeviceClass, DeviceError, DeviceEvent, DeviceEventError, DeviceEventKind,
     DeviceEventStream, DeviceInfo, DeviceManager, DeviceStatus, ManagedDevice, Platform,

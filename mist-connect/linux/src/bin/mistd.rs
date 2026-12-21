@@ -20,6 +20,7 @@ use mist_ext_vault::VaultExtension;
 use mist_linux::clipboard::{LocalClipboardProvider, WaylandClipboard};
 use mist_linux::media::{MprisMedia, MprisPublisher};
 use mist_linux::{BUS_NAME, DeviceRow, MediaRow, OBJECT_PATH, local_device_info};
+use mist_sdk::AppConfig;
 use mist_sdk::{ConnectionTransport, DeviceStatus, ManagedDevice};
 use tokio::sync::{Mutex, watch};
 use tokio::task::JoinHandle;
@@ -362,7 +363,12 @@ async fn run() -> Result<(), Box<dyn Error + Send + Sync>> {
         let mpris: Arc<dyn mist_ext_media::MediaProvider> = mpris.clone();
         media_ext.attach_media(&mpris);
     }
-    let factory = MistFactory::new(&state, local_device_info())?.platform_secrets();
+    let config = AppConfig {
+        app_id: "io.github.vafu.mist".to_owned(),
+        secret_namespace: secret_service_name(),
+        state_directory: state.to_string_lossy().into_owned(),
+    };
+    let factory = MistFactory::new(config, local_device_info())?.platform_secrets();
     let factory = factory
         .extension(Arc::clone(&blobs_ext) as Arc<dyn mist_sdk::Extension>)
         .extension(Arc::clone(&notifications_ext) as Arc<dyn mist_sdk::Extension>)
@@ -418,7 +424,7 @@ async fn run() -> Result<(), Box<dyn Error + Send + Sync>> {
         Arc::clone(&action_origins),
     ));
     let local_clipboard: Arc<dyn LocalClipboardProvider> =
-        Arc::new(WaylandClipboard::new(state_directory()?.join("clipboard")));
+        Arc::new(WaylandClipboard::new(state.join("clipboard")));
     let mut incoming_clipboard = tokio::spawn(forward_incoming_clipboard(
         connection.clone(),
         Arc::clone(&runtime),
@@ -1362,6 +1368,12 @@ fn device_row(device: &ManagedDevice) -> DeviceRow {
         .to_owned(),
         device.selected,
     )
+}
+
+/// Keyring service namespace used for platform secrets; configurable via
+/// `MIST_SECRET_SERVICE` so separate Mist runtimes can keep secrets isolated.
+fn secret_service_name() -> String {
+    env::var("MIST_SECRET_SERVICE").unwrap_or_else(|_| "io.github.vafu.mist".to_owned())
 }
 
 fn state_directory() -> Result<PathBuf, Box<dyn Error + Send + Sync>> {

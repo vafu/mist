@@ -1,32 +1,17 @@
 //! Platform-independent secret storage for device and extension secrets.
 
+#[cfg(target_os = "linux")]
 mod linux;
 mod sqlite;
 
 use std::fmt::Debug;
 use std::sync::Arc;
 
-use thiserror::Error;
-
+use mist_sdk::{SecretStore, SecretStoreError};
 pub(crate) use sqlite::SqliteSecretStore;
 
 /// Secret names stored by the runtime.
 pub(crate) const DEVICE_IDENTITY_KEY: &str = "device-identity";
-
-#[derive(Debug, Error)]
-pub(crate) enum SecretError {
-    #[error("secret storage failed: {0}")]
-    Storage(#[from] crate::storage::StoreError),
-    #[error("platform secret storage failed: {reason}")]
-    Platform { reason: String },
-}
-
-/// Stores named secret bytes outside the plain `SQLite` state tables.
-pub(crate) trait SecretStore: Send + Sync + Debug {
-    fn get(&self, key: &str) -> Result<Option<Vec<u8>>, SecretError>;
-    fn set(&self, key: &str, value: &[u8]) -> Result<(), SecretError>;
-    fn delete(&self, key: &str) -> Result<(), SecretError>;
-}
 
 /// Uses the OS keyring first and the `SQLite` table when the keyring is
 /// unavailable or cannot access an entry.
@@ -43,14 +28,14 @@ impl FallbackSecretStore {
 }
 
 impl SecretStore for FallbackSecretStore {
-    fn get(&self, key: &str) -> Result<Option<Vec<u8>>, SecretError> {
+    fn get(&self, key: &str) -> Result<Option<Vec<u8>>, SecretStoreError> {
         match self.primary.get(key) {
             Ok(Some(value)) => Ok(Some(value)),
             Ok(None) | Err(_) => self.fallback.get(key),
         }
     }
 
-    fn set(&self, key: &str, value: &[u8]) -> Result<(), SecretError> {
+    fn set(&self, key: &str, value: &[u8]) -> Result<(), SecretStoreError> {
         match self.primary.set(key, value) {
             Ok(()) => {
                 let _ = self.fallback.delete(key);
@@ -60,20 +45,23 @@ impl SecretStore for FallbackSecretStore {
         }
     }
 
-    fn delete(&self, key: &str) -> Result<(), SecretError> {
+    fn delete(&self, key: &str) -> Result<(), SecretStoreError> {
         let primary = self.primary.delete(key);
         let fallback = self.fallback.delete(key);
         primary.or(fallback)
     }
 }
 
-/// Returns the platform secret store: the Linux Secret Service when a D-Bus
-/// session is available, otherwise the `SQLite` fallback.
-pub(crate) fn platform_secret_store(fallback: Arc<dyn SecretStore>) -> Arc<dyn SecretStore> {
+/// Returns the platform secret store: the Linux Secret Service under `service`
+/// when a D-Bus session is available, otherwise the `SQLite` fallback.
+pub(crate) fn platform_secret_store(
+    fallback: Arc<dyn SecretStore>,
+    service: &str,
+) -> Arc<dyn SecretStore> {
     #[cfg(target_os = "linux")]
     {
         if std::env::var_os("DBUS_SESSION_BUS_ADDRESS").is_some()
-            && let Some(primary) = linux::SecretServiceStore::open()
+            && let Some(primary) = linux::SecretServiceStore::open(service)
         {
             return Arc::new(FallbackSecretStore::new(Arc::new(primary), fallback));
         }

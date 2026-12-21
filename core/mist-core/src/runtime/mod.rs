@@ -34,8 +34,8 @@ use crate::protocol::{
     address_snapshot, decode_address_snapshot, decode_session_hello, read_control_frame,
     session_hello, write_control_frame,
 };
-use crate::secrets::SecretStore;
 use crate::storage::{AddressSource, StateStore, StoreError};
+use mist_sdk::SecretStore;
 
 pub(crate) use builder::MistBuilder;
 
@@ -54,6 +54,9 @@ pub(crate) enum MistError {
     /// Persisted identity, trust, or address state could not be loaded.
     #[error("Mist state storage failed")]
     Storage(#[from] StoreError),
+    /// Device identity or extension secrets could not be read or written.
+    #[error("Mist secret storage failed: {0}")]
+    Secret(#[from] mist_sdk::SecretStoreError),
 }
 
 pub(crate) struct IncomingPairingAttempt {
@@ -75,6 +78,7 @@ impl std::fmt::Debug for IncomingPairingAttempt {
 #[derive(Debug)]
 pub(crate) struct Session {
     endpoint: Endpoint,
+    app_id: String,
     device_info: DeviceInfo,
     devices: DeviceRegistry,
     store: Arc<dyn StateStore>,
@@ -93,6 +97,7 @@ pub(crate) struct Session {
 impl Session {
     fn new(
         endpoint: Endpoint,
+        app_id: &str,
         device_info: &DeviceInfo,
         store: Arc<dyn StateStore>,
         local_addresses: tokio::sync::watch::Receiver<Option<PublishedAddresses>>,
@@ -103,6 +108,7 @@ impl Session {
         let accepted_alpns = vec![MIST_ALPN.to_vec()];
         Ok(Arc::new(Self {
             endpoint,
+            app_id: app_id.to_owned(),
             device_info: device_info.clone(),
             devices,
             store,
@@ -127,6 +133,10 @@ impl Session {
 
     pub(crate) fn endpoint(&self) -> &Endpoint {
         &self.endpoint
+    }
+
+    pub(crate) fn app_id(&self) -> &str {
+        &self.app_id
     }
 
     pub(crate) fn device_info(&self) -> &DeviceInfo {
@@ -639,12 +649,20 @@ impl MistRuntime {
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn from_endpoint(
         endpoint: Endpoint,
+        app_id: &str,
         device_info: &DeviceInfo,
         store: Arc<dyn StateStore>,
         local_addresses: tokio::sync::watch::Receiver<Option<PublishedAddresses>>,
         secrets: Arc<dyn SecretStore>,
     ) -> Result<Arc<Self>, StoreError> {
-        let session = Session::new(endpoint, device_info, store, local_addresses, secrets)?;
+        let session = Session::new(
+            endpoint,
+            app_id,
+            device_info,
+            store,
+            local_addresses,
+            secrets,
+        )?;
         session.start();
         let pairing = Arc::new(IrohPairing::new(Arc::clone(&session)));
         let devices = Arc::new(RuntimeDeviceManager::new(Arc::clone(&session)));
@@ -656,6 +674,11 @@ impl MistRuntime {
             host,
             extensions: StdMutex::new(Vec::new()),
         }))
+    }
+
+    /// Returns the embedding application identifier from [`mist_sdk::AppConfig`].
+    pub fn app_id(&self) -> String {
+        self.session.app_id().to_owned()
     }
 
     /// Returns the stable local endpoint identifier.

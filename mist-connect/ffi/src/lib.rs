@@ -10,7 +10,7 @@ use mist_ext_files::{FileTransfer, FilesExtension};
 use mist_ext_media::{Media, MediaCommandHandler, MediaExtension};
 use mist_ext_notifications::{NotificationChannel, NotificationsExtension};
 use mist_ext_vault::{VaultExtension, VaultResolver, Vaults};
-use mist_sdk::{DeviceInfo, DeviceManager, Pairing};
+use mist_sdk::{AppConfig, DeviceInfo, DeviceManager, Pairing};
 use thiserror::Error;
 
 /// Failure while constructing a composed Mist runtime.
@@ -153,7 +153,7 @@ fn compose(
         .extension(Arc::clone(&files_ext) as Arc<dyn mist_sdk::Extension>)
         .extension(Arc::clone(&media_ext) as Arc<dyn mist_sdk::Extension>)
         .extension(Arc::clone(&vault_ext) as Arc<dyn mist_sdk::Extension>);
-    let runtime = futures_block_on(factory.create())??;
+    let runtime = futures_block_on(factory.create())?;
     Ok(Arc::new(MistConnect {
         runtime,
         notifications,
@@ -171,17 +171,21 @@ fn compose(
     }))
 }
 
-fn futures_block_on<F: std::future::Future>(future: F) -> Result<F::Output, StartupError> {
-    if let Ok(handle) = tokio::runtime::Handle::try_current() {
-        return Ok(handle.block_on(future));
+fn shared_runtime() -> &'static tokio::runtime::Runtime {
+    static RUNTIME: std::sync::OnceLock<tokio::runtime::Runtime> = std::sync::OnceLock::new();
+    RUNTIME.get_or_init(|| {
+        tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+            .expect("failed to build the Mist shared runtime")
+    })
+}
+
+fn futures_block_on<F: std::future::Future>(future: F) -> F::Output {
+    match tokio::runtime::Handle::try_current() {
+        Ok(handle) => handle.block_on(future),
+        Err(_) => shared_runtime().block_on(future),
     }
-    let runtime = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .map_err(|error| StartupError::Executor {
-            reason: error.to_string(),
-        })?;
-    Ok(runtime.block_on(future))
 }
 
 /// Creates the default composed runtime.
@@ -196,8 +200,13 @@ pub async fn create_mist_connect(
     storage_directory: String,
     device_info: DeviceInfo,
 ) -> Result<Arc<MistConnect>, StartupError> {
-    let storage = PathBuf::from(storage_directory);
-    let factory = MistFactory::new(&storage, device_info)?;
+    let config = AppConfig {
+        app_id: "io.github.vafu.mist".to_owned(),
+        secret_namespace: "io.github.vafu.mist".to_owned(),
+        state_directory: storage_directory,
+    };
+    let storage = PathBuf::from(&config.state_directory);
+    let factory = MistFactory::new(config, device_info)?;
     compose(&storage, factory, None)
 }
 
@@ -214,8 +223,13 @@ pub async fn create_mist_connect_with_media(
     device_info: DeviceInfo,
     handler: Box<dyn MediaCommandHandler>,
 ) -> Result<Arc<MistConnect>, StartupError> {
-    let storage = PathBuf::from(storage_directory);
-    let factory = MistFactory::new(&storage, device_info)?;
+    let config = AppConfig {
+        app_id: "io.github.vafu.mist".to_owned(),
+        secret_namespace: "io.github.vafu.mist".to_owned(),
+        state_directory: storage_directory,
+    };
+    let storage = PathBuf::from(&config.state_directory);
+    let factory = MistFactory::new(config, device_info)?;
     compose(&storage, factory, Some(Arc::from(handler)))
 }
 

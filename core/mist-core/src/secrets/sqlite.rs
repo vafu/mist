@@ -1,9 +1,10 @@
-//! `SQLite` fallback for [`super::SecretStore`].
+//! `SQLite` fallback for [`mist_sdk::SecretStore`].
 
 use std::fmt::Debug;
 use std::sync::Arc;
 
-use super::{SecretError, SecretStore};
+use mist_sdk::{SecretStore, SecretStoreError};
+
 use crate::storage::StateStore;
 
 #[derive(Debug)]
@@ -17,16 +18,22 @@ impl SqliteSecretStore {
     }
 }
 
+fn storage_error(error: &crate::storage::StoreError) -> SecretStoreError {
+    SecretStoreError::Failed {
+        reason: error.to_string(),
+    }
+}
+
 impl SecretStore for SqliteSecretStore {
-    fn get(&self, key: &str) -> Result<Option<Vec<u8>>, SecretError> {
-        Ok(self.store.load_secret(key)?)
+    fn get(&self, key: &str) -> Result<Option<Vec<u8>>, SecretStoreError> {
+        self.store.load_secret(key).map_err(|error| storage_error(&error))
     }
 
-    fn set(&self, key: &str, value: &[u8]) -> Result<(), SecretError> {
-        Ok(self.store.save_secret(key, value)?)
+    fn set(&self, key: &str, value: &[u8]) -> Result<(), SecretStoreError> {
+        self.store.save_secret(key, value).map_err(|error| storage_error(&error))
     }
 
-    fn delete(&self, key: &str) -> Result<(), SecretError> {
-        Ok(self.store.delete_secret(key)?)
+    fn delete(&self, key: &str) -> Result<(), SecretStoreError> {
+        self.store.delete_secret(key).map_err(|error| storage_error(&error))
     }
 }

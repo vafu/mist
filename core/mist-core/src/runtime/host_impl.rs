@@ -55,6 +55,10 @@ fn transport_error(error: impl std::fmt::Display) -> HostError {
 
 #[async_trait]
 impl Host for RuntimeHost {
+    fn app_id(&self) -> String {
+        self.session.app_id().to_owned()
+    }
+
     fn endpoint_id(&self) -> String {
         self.session.endpoint().id().to_string()
     }
