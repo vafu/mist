@@ -33,7 +33,9 @@ import io.github.vafu.mist.sdk.Pairing
 import io.github.vafu.mist.sdk.PairingOffer
 import io.github.vafu.mist.sdk.Platform
 import io.github.vafu.mist.connect.MistConnect
-import io.github.vafu.mist.connect.createMistConnectWithMediaAndSecrets
+import io.github.vafu.mist.connect.MistConnectOptions
+import io.github.vafu.mist.connect.Plugin
+import io.github.vafu.mist.connect.createMistConnectWithOptions
 import java.io.File
 import java.io.IOException
 import kotlinx.coroutines.CoroutineScope
@@ -378,12 +380,24 @@ public class MistRuntimeService : Service() {
         )
         val secretStore = AndroidSecretStore(applicationContext, appConfig.secretNamespace)
         runCatching {
-            createMistConnectWithMediaAndSecrets(
+            createMistConnectWithOptions(
                 appConfig,
                 DeviceInfo(
                     displayName = Build.MODEL,
                     deviceClass = DeviceClass.PHONE,
                     platform = Platform.ANDROID,
+                ),
+                MistConnectOptions(
+                    plugins = listOf(
+                        Plugin.BLOBS,
+                        Plugin.NOTIFICATIONS,
+                        Plugin.CLIPBOARD,
+                        Plugin.FILES,
+                        Plugin.MEDIA,
+                        Plugin.VAULTS,
+                    ),
+                    filesInbox = null,
+                    platformSecrets = false,
                 ),
                 mediaHandler,
                 secretStore,
@@ -406,7 +420,7 @@ public class MistRuntimeService : Service() {
             androidMedia = AndroidMedia(this@MistRuntimeService).also { it.start() }
             mediaSession = MistMediaSession(this@MistRuntimeService) { playerId, command ->
                 scope.launch {
-                    runCatching { runtime.media().command(playerId, command) }
+                    runCatching { requireMedia().command(playerId, command) }
                         .onFailure { Log.e(TAG, "Could not send media command", it) }
                 }
             }.also { it.start() }

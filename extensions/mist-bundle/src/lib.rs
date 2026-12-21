@@ -21,6 +21,7 @@ use mist_ext_notifications::{NotificationChannel, NotificationsExtension};
 use mist_ext_vault::{VaultExtension, VaultResolver, Vaults};
 
 /// Selected plugins for one bundle composition.
+#[allow(clippy::struct_excessive_bools)]
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct PluginSelection {
     pub blobs: bool,
@@ -82,9 +83,9 @@ pub struct BundleOptions {
     /// Optional callback for media commands addressed to local players.
     pub media_command_handler: Option<Arc<dyn MediaCommandHandler>>,
     /// Use the platform OS secret store under `AppConfig.secret_namespace`
-    /// (with SQLite fallback).
+    /// (with `SQLite` fallback).
     pub platform_secrets: bool,
-    /// Optional embedder-supplied primary secret store, wrapped with the SQLite
+    /// Optional embedder-supplied primary secret store, wrapped with the `SQLite`
     /// fallback (takes precedence over `platform_secrets`).
     pub secret_store: Option<Arc<dyn SecretStore>>,
     /// Disable relay networking (useful for local tests).
@@ -206,7 +207,7 @@ impl MistBundle {
 
         if plugins.notifications {
             let extension = NotificationsExtension::new(
-                required_blobs(&blobs)?,
+                required_blobs(blobs.as_ref())?,
                 state_directory.join("notifications"),
             );
             services.notifications = Some(extension.channel());
@@ -214,21 +215,23 @@ impl MistBundle {
         }
 
         if plugins.clipboard {
-            let extension =
-                ClipboardExtension::new(required_blobs(&blobs)?, state_directory.join("clipboard"));
+            let extension = ClipboardExtension::new(
+                required_blobs(blobs.as_ref())?,
+                state_directory.join("clipboard"),
+            );
             services.clipboard = Some(extension.clipboard());
             factory = factory.extension(extension);
         }
 
         if plugins.files {
             let extension =
-                FilesExtension::new(required_blobs(&blobs)?, options.files_inbox.clone());
+                FilesExtension::new(required_blobs(blobs.as_ref())?, options.files_inbox.clone());
             services.files = Some(extension.files());
             factory = factory.extension(extension);
         }
 
         if plugins.media {
-            let extension = MediaExtension::new(required_blobs(&blobs)?);
+            let extension = MediaExtension::new(required_blobs(blobs.as_ref())?);
             if let Some(provider) = options.media_provider.as_ref() {
                 extension.attach_media(provider);
             }
@@ -240,8 +243,10 @@ impl MistBundle {
         }
 
         if plugins.vaults {
-            let extension =
-                VaultExtension::new(required_blobs(&blobs)?, state_directory.join("docs"));
+            let extension = VaultExtension::new(
+                required_blobs(blobs.as_ref())?,
+                state_directory.join("docs"),
+            );
             services.vaults = Some(extension.vaults());
             services.vault_resolver = Some(extension.resolver());
             factory = factory.extension(extension);
@@ -271,9 +276,9 @@ impl MistBundle {
 }
 
 fn required_blobs(
-    blobs: &Option<Arc<dyn BlobService>>,
+    blobs: Option<&Arc<dyn BlobService>>,
 ) -> Result<Arc<dyn BlobService>, StartupError> {
-    blobs.clone().ok_or_else(|| StartupError::Extension {
+    blobs.cloned().ok_or_else(|| StartupError::Extension {
         name: "blobs".to_owned(),
         reason: "blob service is required by the selected plugins".to_owned(),
     })
