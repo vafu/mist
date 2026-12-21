@@ -8,7 +8,7 @@ publish = false
 
 [dependencies]
 mist = { path = "../../core/mist" }
-mist-sdk = { path = "../../core/mist-sdk" }
+mist-sdk = { path = "../../core/mist-sdk", features = ["iroh"] }
 mist-ext-blobs = { path = "../mist-ext-blobs" }
 mist-ext-clipboard = { path = "../mist-ext-clipboard" }
 mist-ext-files = { path = "../mist-ext-files" }

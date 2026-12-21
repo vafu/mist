@@ -164,7 +164,8 @@ impl Extension for BlobsExtension {
     }
 
     async fn attach(&self, host: Arc<dyn Host>) -> Result<(), HostError> {
-        let endpoint = host.endpoint();
+        let transport = host.iroh_transport();
+        let endpoint = transport.endpoint();
         let store = FsStore::load(&self.data_directory)
             .await
             .map_err(|error| HostError::Other(format!("failed to open blob store: {error}")))?;
@@ -179,7 +180,7 @@ impl Extension for BlobsExtension {
         });
         *self.service.loaded.write().await = Some(Arc::clone(&loaded));
         let handler: Arc<dyn ProtocolHandler> = Arc::new(BlobsProtocol { loaded });
-        host.attach_protocol(iroh_blobs::ALPN.to_vec(), handler)
+        transport.attach_protocol(iroh_blobs::ALPN.to_vec(), handler)
     }
 
     async fn shutdown(&self) -> Result<(), HostError> {

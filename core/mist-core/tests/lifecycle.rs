@@ -4,7 +4,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use async_trait::async_trait;
 use mist_core::host::MistFactory;
 use mist_sdk::{
-    AppConfig, DeviceClass, DeviceInfo, Extension, Host, HostError, Platform, ShutdownError,
+    AppConfig, DeviceClass, DeviceInfo, Extension, ExtensionDescriptor, Host, HostError, Platform,
+    ShutdownError,
 };
 use tempfile::TempDir;
 
@@ -35,8 +36,13 @@ impl TestExtension {
 
 #[async_trait]
 impl Extension for TestExtension {
-    fn id(&self) -> String {
-        self.id.to_owned()
+    fn descriptor(&self) -> ExtensionDescriptor {
+        ExtensionDescriptor {
+            id: self.id.to_owned(),
+            version: "1".to_owned(),
+            channels: Vec::new(),
+            protocols: Vec::new(),
+        }
     }
 
     async fn attach(&self, _host: Arc<dyn Host>) -> Result<(), HostError> {

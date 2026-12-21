@@ -26,7 +26,7 @@ ffi = [
 async-trait = "=0.1.89"
 mist = { path = "../../core/mist" }
 mist-bundle = { path = "../../extensions/mist-bundle" }
-mist-sdk = { path = "../../core/mist-sdk" }
+mist-sdk = { path = "../../core/mist-sdk", features = ["iroh"] }
 mist-ext-blobs = { path = "../../extensions/mist-ext-blobs" }
 mist-ext-notifications = { path = "../../extensions/mist-ext-notifications" }
 mist-ext-clipboard = { path = "../../extensions/mist-ext-clipboard" }

@@ -18,7 +18,7 @@ iroh.workspace = true
 iroh-base.workspace = true
 iroh-tickets.workspace = true
 keyring-core.workspace = true
-mist-sdk = { path = "../mist-sdk" }
+mist-sdk = { path = "../mist-sdk", features = ["iroh"] }
 n0-future.workspace = true
 prost.workspace = true
 rusqlite.workspace = true

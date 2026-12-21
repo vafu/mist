@@ -7,7 +7,9 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use iroh::EndpointId;
-use mist_sdk::{ChannelHandler, DeviceInfo, DeviceManager, Host, HostError, ProtocolHandler};
+use mist_sdk::{
+    ChannelHandler, DeviceInfo, DeviceManager, Host, HostError, IrohTransportHost, ProtocolHandler,
+};
 
 use crate::device::RuntimeDeviceManager;
 use crate::protocol::{read_channel_frame, write_channel_frame};
@@ -17,11 +19,15 @@ use crate::runtime::outbox::Outbound;
 #[derive(Debug)]
 pub(crate) struct RuntimeHost {
     session: Arc<Session>,
+    transport: Arc<dyn IrohTransportHost>,
 }
 
 impl RuntimeHost {
     pub(crate) fn new(session: Arc<Session>) -> Self {
-        Self { session }
+        let transport: Arc<dyn IrohTransportHost> = Arc::new(RuntimeIrohTransport {
+            session: Arc::clone(&session),
+        });
+        Self { session, transport }
     }
 
     fn endpoint_id(raw: &str) -> Result<EndpointId, HostError> {
@@ -71,8 +77,8 @@ impl Host for RuntimeHost {
         Arc::new(RuntimeDeviceManager::new(Arc::clone(&self.session)))
     }
 
-    fn endpoint(&self) -> iroh::Endpoint {
-        self.session.endpoint().clone()
+    fn iroh_transport(&self) -> Arc<dyn IrohTransportHost> {
+        Arc::clone(&self.transport)
     }
 
     fn attach_channel(
@@ -81,14 +87,6 @@ impl Host for RuntimeHost {
         handler: Arc<dyn ChannelHandler>,
     ) -> Result<(), HostError> {
         self.session.attach_channel(&name, handler)
-    }
-
-    fn attach_protocol(
-        &self,
-        alpn: Vec<u8>,
-        handler: Arc<dyn ProtocolHandler>,
-    ) -> Result<(), HostError> {
-        self.session.attach_protocol(alpn, handler)
     }
 
     async fn send(
@@ -228,5 +226,24 @@ impl Host for RuntimeHost {
 
     fn spawn_blocking(&self, task: Box<dyn FnOnce() + Send + 'static>) {
         self.session.executor().spawn_blocking(task);
+    }
+}
+
+#[derive(Debug)]
+struct RuntimeIrohTransport {
+    session: Arc<Session>,
+}
+
+impl IrohTransportHost for RuntimeIrohTransport {
+    fn endpoint(&self) -> iroh::Endpoint {
+        self.session.endpoint().clone()
+    }
+
+    fn attach_protocol(
+        &self,
+        alpn: Vec<u8>,
+        handler: Arc<dyn ProtocolHandler>,
+    ) -> Result<(), HostError> {
+        self.session.attach_protocol(alpn, handler)
     }
 }

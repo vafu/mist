@@ -6,7 +6,7 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use thiserror::Error;
 
-use crate::{ChannelHandler, DeviceInfo, DeviceManager, ProtocolHandler};
+use crate::{ChannelHandler, DeviceInfo, DeviceManager};
 
 /// Failure while an extension calls into the runtime host.
 #[derive(Debug, Error)]
@@ -40,8 +40,9 @@ pub enum HostError {
 /// All network and persistence operations of an extension go through this
 /// trait; the runtime never decodes extension channel payloads and knows
 /// nothing about specific extension protocols. Extensions communicate through
-/// named channels ([`Host::attach_channel`]) or raw transport protocols
-/// ([`Host::attach_protocol`]).
+/// named channels ([`Host::attach_channel`]); Iroh-native extensions obtain
+/// the transport-bound [`crate::IrohTransportHost`] capability through
+/// `iroh_transport` when the `iroh` feature is enabled.
 #[async_trait]
 pub trait Host: Send + Sync + Debug {
     /// Returns the embedding application identifier from [`crate::AppConfig`].
@@ -56,11 +57,13 @@ pub trait Host: Send + Sync + Debug {
     /// Returns the shared paired-device manager.
     fn device_manager(&self) -> Arc<dyn DeviceManager>;
 
-    /// Returns the Iroh endpoint owned by the runtime.
+    /// Returns the transport-bound Iroh host capability.
     ///
-    /// Extensions that need to serve their own ALPN protocols clone this
-    /// handle and register a [`ProtocolHandler`] via [`Host::attach_protocol`].
-    fn endpoint(&self) -> iroh::Endpoint;
+    /// Only available when the `iroh` feature is enabled; transport-agnostic
+    /// embedders and extensions can compile and implement [`Host`] without
+    /// linking Iroh.
+    #[cfg(feature = "iroh")]
+    fn iroh_transport(&self) -> Arc<dyn crate::IrohTransportHost>;
 
     /// Registers the handler for channel `name` and enables its ALPN.
     ///
@@ -71,21 +74,6 @@ pub trait Host: Send + Sync + Debug {
         &self,
         name: String,
         handler: Arc<dyn ChannelHandler>,
-    ) -> Result<(), HostError>;
-
-    /// Registers a raw protocol handler for `alpn` and enables it on the
-    /// local endpoint.
-    ///
-    /// Incoming connections on `alpn` are only dispatched after the remote
-    /// endpoint is a trusted, paired device.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when the ALPN is invalid or already registered.
-    fn attach_protocol(
-        &self,
-        alpn: Vec<u8>,
-        handler: Arc<dyn ProtocolHandler>,
     ) -> Result<(), HostError>;
 
     /// Queues a one-way frame on `channel` for the paired device `endpoint_id`.

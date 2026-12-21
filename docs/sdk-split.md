@@ -87,3 +87,13 @@ Migration checklist:
   channels, protocols). Peers rely on paired trust + per-channel behavior; no
   capability negotiation is re-introduced in this pass (`mist/ch/1/<name>` ALPN
   versioning remains the compatibility boundary).
+
+## Transport abstraction
+
+- `mist-sdk` default features include `iroh`, which enables the transport-bound
+  `ProtocolHandler` and `IrohTransportHost` capability (`Host::iroh_transport`).
+  `Host` itself and channel/device/KV/secret traits contain no Iroh types;
+  `cargo check -p mist-sdk --no-default-features` compiles a transport-agnostic
+  contract with Iroh optional.
+- Iroh-native extensions (blobs, vault) call `host.iroh_transport()` for the
+  endpoint and raw ALPN registration; all other extensions stay transport-free.

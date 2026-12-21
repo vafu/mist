@@ -178,9 +178,10 @@ impl Extension for VaultExtension {
             .host
             .lock()
             .unwrap_or_else(PoisonError::into_inner) = Some(host.clone());
+        let transport = host.iroh_transport();
         let node = Arc::new(
             IrohNode::new(
-                host.endpoint(),
+                transport.endpoint(),
                 self.shared.blobs.store().map_err(|error| {
                     HostError::Other(format!("blob store is unavailable: {error}"))
                 })?,
@@ -193,7 +194,7 @@ impl Extension for VaultExtension {
             let handler: Arc<dyn ProtocolHandler> = Arc::new(VaultProtocol {
                 node: Arc::clone(&node),
             });
-            host.attach_protocol(alpn.to_vec(), handler)?;
+            transport.attach_protocol(alpn.to_vec(), handler)?;
         }
         *self
             .shared

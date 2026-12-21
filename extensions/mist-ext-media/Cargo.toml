@@ -15,7 +15,7 @@ async-trait = "=0.1.89"
 futures-util.workspace = true
 iroh-blobs.workspace = true
 mist-ext-blobs = { path = "../mist-ext-blobs" }
-mist-sdk = { path = "../../core/mist-sdk" }
+mist-sdk = { path = "../../core/mist-sdk", features = ["iroh"] }
 prost.workspace = true
 thiserror.workspace = true
 tokio.workspace = true

@@ -13,6 +13,7 @@ mod error;
 mod extension;
 mod host;
 mod pairing;
+#[cfg(feature = "iroh")]
 mod protocol;
 
 pub use channel::{CHANNEL_ALPN_PREFIX, ChannelHandler, channel_alpn};
@@ -25,7 +26,8 @@ pub use error::{ShutdownError, StartupError};
 pub use extension::{Extension, ExtensionDescriptor};
 pub use host::{Host, HostError};
 pub use pairing::{PairedPeer, Pairing, PairingError, PairingOffer};
-pub use protocol::ProtocolHandler;
+#[cfg(feature = "iroh")]
+pub use protocol::{IrohTransportHost, ProtocolHandler};
 
 #[cfg(feature = "ffi")]
 uniffi::setup_scaffolding!();
