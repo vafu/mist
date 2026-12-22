@@ -81,7 +81,11 @@ echo loops.
 Rust persists trusted devices, selection state, address records, and extension
 KV state in SQLite below the configured `AppConfig.state_directory`; the Iroh
 device identity and extension secrets live in the configured `SecretStore`
-(SQLite fallback, Linux Secret Service, or an embedding-supplied store). Linux
+(SQLite fallback, Linux Secret Service, Android Keystore callback, or an
+embedding-supplied store). Corrupt secret entries fail startup instead of
+rotating the identity. `mist` runtime bindings accept an injected Tokio handle
+or use the ambient runtime; the FFI facade owns one Tokio runtime per
+`MistConnect`. Linux
 uses `$XDG_STATE_HOME/mist` (falling back to `$HOME/.local/state/mist`) and
 `MIST_SECRET_SERVICE` for the keyring namespace; Android uses its app-private
 files directory.

@@ -18,8 +18,13 @@
 
 pub use mist_core::host::{MistFactory, MistRuntime};
 pub use mist_sdk::{
-    AppConfig, DeviceClass, DeviceError, DeviceEvent, DeviceEventError, DeviceEventKind,
-    DeviceEventStream, DeviceInfo, DeviceManager, DeviceStatus, Extension, ExtensionDescriptor,
-    Host, HostError, ManagedDevice, Pairing, PairingError, PairingOffer, Platform, SecretStore,
-    SecretStoreError, ShutdownError, StartupError,
+    AppConfig, CHANNEL_ALPN_PREFIX, CHANNEL_ENVELOPE_VERSION, ChannelError, ChannelErrorCode,
+    ChannelHandler, ChannelHost, ChannelResponse, ConnectionTransport, DeviceClass, DeviceError,
+    DeviceEvent, DeviceEventError, DeviceEventKind, DeviceEventStream, DeviceInfo, DeviceManager,
+    DeviceStatus, ExecutorHost, Extension, ExtensionDescriptor, ExtensionDescriptorError, Host,
+    HostError, IrohTransportHost, KvHost, MAX_CHANNEL_ERROR_MESSAGE_BYTES, MAX_CHANNEL_FRAME_SIZE,
+    ManagedDevice, Pairing, PairingError, PairingOffer, Platform, ProtocolHandler, SESSION_ALPN,
+    SecretHost, SecretStore, SecretStoreError, ShutdownError, StartupError, channel_alpn,
+    decode_channel_response, encode_channel_response, validate_channel_name, validate_descriptor,
+    validate_descriptors,
 };

@@ -11,29 +11,31 @@ name = "mist_connect"
 crate-type = ["cdylib", "rlib"]
 
 [features]
-default = ["ffi"]
-ffi = [
-    "dep:uniffi",
-    "mist-sdk/ffi",
-    "mist-ext-notifications/ffi",
-    "mist-ext-clipboard/ffi",
-    "mist-ext-files/ffi",
-    "mist-ext-media/ffi",
-    "mist-ext-vault/ffi",
-]
+default = ["ffi", "full"]
+ffi = ["dep:uniffi", "mist-sdk/ffi"]
+blobs = ["mist-bundle/blobs"]
+notifications = ["dep:mist-ext-notifications", "mist-bundle/notifications", "mist-ext-notifications/ffi"]
+clipboard = ["dep:mist-ext-clipboard", "mist-bundle/clipboard", "mist-ext-clipboard/ffi"]
+files = ["dep:mist-ext-files", "mist-bundle/files", "mist-ext-files/ffi"]
+media = ["dep:mist-ext-media", "mist-bundle/media", "mist-ext-media/ffi"]
+vaults = ["dep:mist-ext-vault", "mist-bundle/vault", "mist-ext-vault/ffi"]
+full = ["blobs", "notifications", "clipboard", "files", "media", "vaults"]
 
 [dependencies]
-async-trait = "=0.1.89"
 mist = { path = "../../core/mist" }
-mist-bundle = { path = "../../extensions/mist-bundle" }
+mist-bundle = { path = "../../extensions/mist-bundle", default-features = false }
 mist-sdk = { path = "../../core/mist-sdk", features = ["iroh"] }
-mist-ext-blobs = { path = "../../extensions/mist-ext-blobs" }
-mist-ext-notifications = { path = "../../extensions/mist-ext-notifications" }
-mist-ext-clipboard = { path = "../../extensions/mist-ext-clipboard" }
-mist-ext-files = { path = "../../extensions/mist-ext-files" }
-mist-ext-media = { path = "../../extensions/mist-ext-media" }
-mist-ext-vault = { path = "../../extensions/mist-ext-vault" }
-uniffi = { version = "=0.29.4", optional = true, features = ["tokio"] }
+mist-ext-clipboard = { path = "../../extensions/mist-ext-clipboard", optional = true }
+mist-ext-files = { path = "../../extensions/mist-ext-files", optional = true }
+mist-ext-media = { path = "../../extensions/mist-ext-media", optional = true }
+mist-ext-notifications = { path = "../../extensions/mist-ext-notifications", optional = true }
+mist-ext-vault = { path = "../../extensions/mist-ext-vault", optional = true }
+tokio.workspace = true
+uniffi = { version = "=0.29.4", optional = true }
+
+[dev-dependencies]
+futures-util.workspace = true
+tempfile.workspace = true
 
 [lints]
 workspace = true

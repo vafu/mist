@@ -13,7 +13,7 @@ use tempfile::TempDir;
 struct CustomExtension {
     id: &'static str,
     channels: Vec<String>,
-    protocols: Vec<String>,
+    protocols: Vec<Vec<u8>>,
     attached: Arc<AtomicBool>,
     shut_down: Arc<AtomicBool>,
 }
@@ -36,8 +36,10 @@ impl CustomExtension {
     }
 
     fn with_protocols(mut self: Arc<Self>, protocols: Vec<&str>) -> Arc<Self> {
-        Arc::get_mut(&mut self).unwrap().protocols =
-            protocols.into_iter().map(ToOwned::to_owned).collect();
+        Arc::get_mut(&mut self).unwrap().protocols = protocols
+            .into_iter()
+            .map(|protocol| protocol.as_bytes().to_vec())
+            .collect();
         self
     }
 }

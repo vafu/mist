@@ -100,6 +100,8 @@ pub enum DeviceEventError {
 #[cfg_attr(feature = "ffi", derive(uniffi::Error))]
 #[derive(Debug, Error)]
 pub enum DeviceError {
+    #[error("the Mist runtime is closed")]
+    Closed,
     #[error("invalid endpoint ID: {reason}")]
     InvalidEndpointId { reason: String },
     #[error("unknown paired device {endpoint_id}")]
@@ -117,7 +119,6 @@ pub enum DeviceError {
 }
 
 /// Event-driven stream of paired-device changes.
-#[cfg_attr(feature = "ffi", uniffi::export)]
 #[async_trait]
 pub trait DeviceEventStream: Send + Sync + Debug {
     /// Suspends until the next change is available.
@@ -128,7 +129,6 @@ pub trait DeviceEventStream: Send + Sync + Debug {
 ///
 /// Network addresses intentionally do not appear here. They are discovered,
 /// synchronized, and persisted by the runtime.
-#[cfg_attr(feature = "ffi", uniffi::export)]
 #[async_trait]
 pub trait DeviceManager: Send + Sync + Debug {
     /// Returns current snapshots of every trusted device.

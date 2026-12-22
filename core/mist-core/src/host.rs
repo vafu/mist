@@ -75,6 +75,16 @@ impl MistFactory {
         self
     }
 
+    /// Uses an explicit Tokio executor for runtime tasks.
+    ///
+    /// Binding still requires an active Tokio runtime context; this selects the
+    /// handle captured by the runtime for its background tasks.
+    #[must_use]
+    pub fn executor(mut self, handle: tokio::runtime::Handle) -> Self {
+        self.builder = self.builder.executor(handle);
+        self
+    }
+
     /// Disables relay networking for isolated tests.
     #[must_use]
     pub fn local_only(mut self) -> Self {
@@ -155,5 +165,6 @@ fn startup_error(error: MistError) -> StartupError {
         MistError::Secret(error) => StartupError::Secret {
             reason: error.to_string(),
         },
+        MistError::Executor { reason } => StartupError::Executor { reason },
     }
 }

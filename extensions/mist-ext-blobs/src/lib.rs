@@ -5,12 +5,12 @@
 //! extension. It serves `iroh_blobs::ALPN` on the runtime endpoint and
 //! authorizes one hash per paired peer when another extension shares a file.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::fmt::Debug;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError, RwLock};
 
 use async_trait::async_trait;
 use iroh::endpoint::Connection;
@@ -24,11 +24,12 @@ use iroh_blobs::provider::events::{
 };
 use iroh_blobs::store::fs::FsStore;
 use iroh_blobs::{BlobFormat, Hash};
+#[cfg(feature = "replica")]
 use iroh_replica::iroh_backend::IrohNode;
+#[cfg(feature = "replica")]
 use iroh_replica::{Replica, VaultId, VaultTicket};
 use mist_sdk::{Extension, Host, HostError, ProtocolHandler};
 use thiserror::Error;
-use tokio::sync::RwLock;
 
 /// Failure while reading, sharing, or receiving a blob.
 #[derive(Debug, Error)]
@@ -53,6 +54,14 @@ pub enum BlobError {
     Destination { reason: String },
     #[error("the blob extension is not attached")]
     NotAttached,
+}
+
+/// Neutral metadata for one blob ticket.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct BlobTicketInfo {
+    pub provider_id: String,
+    pub hash: String,
+    pub recursive: bool,
 }
 
 /// One imported blob protected for the lifetime of a share.
@@ -80,6 +89,24 @@ pub trait BlobService: Send + Sync + Debug {
         file_name: &str,
     ) -> Result<PathBuf, BlobError>;
 
+    /// Writes a completed blob to a non-overwriting path derived from
+    /// `directory/file_name`.
+    async fn export_unique(
+        &self,
+        hash: &str,
+        directory: PathBuf,
+        file_name: &str,
+    ) -> Result<PathBuf, BlobError>;
+
+    /// Parses a blob ticket into neutral provider/hash metadata.
+    fn inspect_ticket(&self, ticket: &str) -> Result<BlobTicketInfo, BlobError>;
+
+    /// Returns the raw 32-byte hash for a hex hash string.
+    fn hash_raw(&self, hash: &str) -> Result<Vec<u8>, BlobError>;
+
+    /// Returns the complete size in bytes for `hash`.
+    async fn blob_size(&self, hash: &str) -> Result<u64, BlobError>;
+
     /// Grants one peer access to one offered hash.
     fn authorize(&self, endpoint_id: &str, hash: &str);
 
@@ -93,6 +120,7 @@ pub trait BlobService: Send + Sync + Debug {
     ///
     /// This is the narrow replica seam: callers get a [`ReplicaNode`] handle
     /// without depending on `iroh_blobs` store internals.
+    #[cfg(feature = "replica")]
     async fn open_replica_node(
         &self,
         endpoint: iroh::Endpoint,
@@ -104,6 +132,7 @@ pub trait BlobService: Send + Sync + Debug {
 }
 
 /// Narrow replica-node contract opened over the shared blob store.
+#[cfg(feature = "replica")]
 #[async_trait]
 pub trait ReplicaNode: Send + Sync + Debug {
     /// ALPN protocols served by this replica node.
@@ -125,11 +154,13 @@ pub trait ReplicaNode: Send + Sync + Debug {
     async fn shutdown(&self) -> Result<(), BlobError>;
 }
 
+#[cfg(feature = "replica")]
 #[derive(Debug)]
 struct IrohReplicaNode {
     node: Arc<IrohNode>,
 }
 
+#[cfg(feature = "replica")]
 #[async_trait]
 impl ReplicaNode for IrohReplicaNode {
     fn alpns(&self) -> Vec<&'static [u8]> {
@@ -180,25 +211,53 @@ impl ReplicaNode for IrohReplicaNode {
     }
 }
 
-/// Hashes offered to one peer.
+const MAX_AUTHORIZATIONS: usize = 1024;
+
+#[derive(Debug, Default)]
+struct AuthorizationState {
+    entries: HashSet<(EndpointId, Hash)>,
+    order: VecDeque<(EndpointId, Hash)>,
+}
+
+/// Hashes offered to peers, bounded to the most recent entries.
 #[derive(Clone, Debug, Default)]
 struct ShareAuthorization {
-    allowed: Arc<Mutex<HashSet<(EndpointId, Hash)>>>,
+    state: Arc<Mutex<AuthorizationState>>,
 }
 
 impl ShareAuthorization {
     fn allow(&self, endpoint_id: EndpointId, hash: Hash) {
-        self.allowed
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .insert((endpoint_id, hash));
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        let entry = (endpoint_id, hash);
+        if state.entries.insert(entry) {
+            state.order.push_back(entry);
+        }
+        while state.entries.len() > MAX_AUTHORIZATIONS {
+            let Some(oldest) = state.order.pop_front() else {
+                break;
+            };
+            state.entries.remove(&oldest);
+        }
     }
 
     fn allows(&self, endpoint_id: EndpointId, hash: Hash) -> bool {
-        self.allowed
+        self.state
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
+            .entries
             .contains(&(endpoint_id, hash))
+    }
+
+    fn revoke_hash(&self, hash: Hash) {
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        state.entries.retain(|(_, existing)| *existing != hash);
+        state.order.retain(|(_, existing)| *existing != hash);
+    }
+
+    fn clear(&self) {
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        state.entries.clear();
+        state.order.clear();
     }
 }
 
@@ -245,7 +304,7 @@ impl Extension for BlobsExtension {
             id: "blobs".to_owned(),
             version: "1".to_owned(),
             channels: Vec::new(),
-            protocols: vec![String::from_utf8_lossy(iroh_blobs::ALPN).into_owned()],
+            protocols: vec![iroh_blobs::ALPN.to_vec()],
         }
     }
 
@@ -266,14 +325,29 @@ impl Extension for BlobsExtension {
             leases: Mutex::new(HashMap::new()),
             next_lease: AtomicU64::new(1),
         });
-        *self.service.loaded.write().await = Some(Arc::clone(&loaded));
+        *self
+            .service
+            .loaded
+            .write()
+            .unwrap_or_else(PoisonError::into_inner) = Some(Arc::clone(&loaded));
         let handler: Arc<dyn ProtocolHandler> = Arc::new(BlobsProtocol { loaded });
         transport.attach_protocol(iroh_blobs::ALPN.to_vec(), handler)
     }
 
     async fn shutdown(&self) -> Result<(), HostError> {
-        let loaded = self.service.loaded.write().await.take();
+        let loaded = self
+            .service
+            .loaded
+            .write()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
         if let Some(loaded) = loaded {
+            loaded.authorization.clear();
+            loaded
+                .leases
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .clear();
             loaded
                 .store
                 .shutdown()
@@ -290,10 +364,10 @@ struct BlobsService {
 }
 
 impl BlobsService {
-    async fn loaded(&self) -> Result<Arc<LoadedStore>, BlobError> {
+    fn loaded(&self) -> Result<Arc<LoadedStore>, BlobError> {
         self.loaded
             .read()
-            .await
+            .unwrap_or_else(PoisonError::into_inner)
             .clone()
             .ok_or(BlobError::NotAttached)
     }
@@ -320,7 +394,7 @@ impl ProtocolHandler for BlobsProtocol {
 #[async_trait]
 impl BlobService for BlobsService {
     async fn import_file(&self, path: PathBuf) -> Result<LeasedBlob, BlobError> {
-        let loaded = self.loaded().await?;
+        let loaded = self.loaded()?;
         validate_file(&path)?;
         let absolute = std::path::absolute(&path).map_err(|error| BlobError::Storage {
             reason: error.to_string(),
@@ -357,7 +431,7 @@ impl BlobService for BlobsService {
     }
 
     async fn download(&self, provider: &str, hash: &str) -> Result<(), BlobError> {
-        let loaded = self.loaded().await?;
+        let loaded = self.loaded()?;
         let provider =
             EndpointId::from_str(provider).map_err(|error| BlobError::InvalidEndpointId {
                 reason: error.to_string(),
@@ -380,7 +454,7 @@ impl BlobService for BlobsService {
         destination: PathBuf,
         file_name: &str,
     ) -> Result<PathBuf, BlobError> {
-        let loaded = self.loaded().await?;
+        let loaded = self.loaded()?;
         let hash = Hash::from_str(hash).map_err(|error| BlobError::InvalidHash {
             reason: error.to_string(),
         })?;
@@ -401,11 +475,77 @@ impl BlobService for BlobsService {
         Ok(target)
     }
 
+    async fn export_unique(
+        &self,
+        hash: &str,
+        destination: PathBuf,
+        file_name: &str,
+    ) -> Result<PathBuf, BlobError> {
+        safe_file_name(file_name)?;
+        tokio::fs::create_dir_all(&destination)
+            .await
+            .map_err(|error| BlobError::Destination {
+                reason: error.to_string(),
+            })?;
+        for counter in 0_u32..10_000 {
+            let candidate = if counter == 0 {
+                file_name.to_owned()
+            } else {
+                format!("{file_name}-{counter}")
+            };
+            let target = destination.join(&candidate);
+            if tokio::fs::try_exists(&target).await.unwrap_or(false) {
+                continue;
+            }
+            return self.export(hash, destination, &candidate).await;
+        }
+        Err(BlobError::Destination {
+            reason: "could not find a free destination file name".to_owned(),
+        })
+    }
+
+    fn inspect_ticket(&self, ticket: &str) -> Result<BlobTicketInfo, BlobError> {
+        let ticket = iroh_blobs::ticket::BlobTicket::from_str(ticket).map_err(|_| {
+            BlobError::InvalidHash {
+                reason: "invalid blob ticket".to_owned(),
+            }
+        })?;
+        Ok(BlobTicketInfo {
+            provider_id: ticket.addr().id.to_string(),
+            hash: ticket.hash().to_hex(),
+            recursive: ticket.recursive(),
+        })
+    }
+
+    fn hash_raw(&self, hash: &str) -> Result<Vec<u8>, BlobError> {
+        let hash = Hash::from_str(hash).map_err(|error| BlobError::InvalidHash {
+            reason: error.to_string(),
+        })?;
+        Ok(hash.as_bytes().to_vec())
+    }
+
+    async fn blob_size(&self, hash: &str) -> Result<u64, BlobError> {
+        let loaded = self.loaded()?;
+        let hash = Hash::from_str(hash).map_err(|error| BlobError::InvalidHash {
+            reason: error.to_string(),
+        })?;
+        let store: iroh_blobs::api::Store = loaded.store.clone().into();
+        match store
+            .blobs()
+            .status(hash)
+            .await
+            .map_err(|error| BlobError::Storage {
+                reason: error.to_string(),
+            })? {
+            iroh_blobs::api::blobs::BlobStatus::Complete { size } => Ok(size),
+            _ => Err(BlobError::Storage {
+                reason: "blob is not completely stored".to_owned(),
+            }),
+        }
+    }
+
     fn authorize(&self, endpoint_id: &str, hash: &str) {
-        let Ok(loaded) = self.loaded.try_read() else {
-            return;
-        };
-        let Some(loaded) = loaded.clone() else {
+        let Ok(loaded) = self.loaded() else {
             return;
         };
         if let (Ok(endpoint_id), Ok(hash)) =
@@ -416,24 +556,21 @@ impl BlobService for BlobsService {
     }
 
     fn release(&self, lease_id: u64) {
-        if let Ok(loaded) = self.loaded.try_read()
-            && let Some(loaded) = loaded.as_ref()
-        {
-            loaded
-                .leases
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .remove(&lease_id);
+        let Ok(loaded) = self.loaded() else {
+            return;
+        };
+        let removed = loaded
+            .leases
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&lease_id);
+        if let Some((hash, _)) = removed {
+            loaded.authorization.revoke_hash(hash);
         }
     }
 
     fn ticket(&self, hash: &str) -> Result<String, BlobError> {
-        let Ok(loaded) = self.loaded.try_read() else {
-            return Err(BlobError::NotAttached);
-        };
-        let Some(loaded) = loaded.as_ref() else {
-            return Err(BlobError::NotAttached);
-        };
+        let loaded = self.loaded()?;
         let hash = Hash::from_str(hash).map_err(|error| BlobError::InvalidHash {
             reason: error.to_string(),
         })?;
@@ -447,12 +584,13 @@ impl BlobService for BlobsService {
         )
     }
 
+    #[cfg(feature = "replica")]
     async fn open_replica_node(
         &self,
         endpoint: iroh::Endpoint,
         docs_directory: Option<PathBuf>,
     ) -> Result<Arc<dyn ReplicaNode>, BlobError> {
-        let loaded = self.loaded().await?;
+        let loaded = self.loaded()?;
         let store: iroh_blobs::api::Store = loaded.store.clone().into();
         let node = IrohNode::new(endpoint, store, docs_directory)
             .await
@@ -465,8 +603,18 @@ impl BlobService for BlobsService {
     }
 
     async fn shutdown(&self) -> Result<(), BlobError> {
-        let loaded = self.loaded.write().await.take();
+        let loaded = self
+            .loaded
+            .write()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
         if let Some(loaded) = loaded {
+            loaded.authorization.clear();
+            loaded
+                .leases
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .clear();
             loaded
                 .store
                 .shutdown()
@@ -601,6 +749,26 @@ mod test {
         assert!(authorization.allows(first, hash));
         assert!(!authorization.allows(second, hash));
         assert!(!authorization.allows(first, other_hash));
+    }
+
+    #[test]
+    fn authorization_cap_evicts_oldest_and_revoke_removes_hash() {
+        let authorization = ShareAuthorization::default();
+        let peer = iroh::SecretKey::generate().public();
+        let mut hashes = Vec::new();
+        for index in 0..(MAX_AUTHORIZATIONS + 2) {
+            let hash = Hash::new(format!("content-{index}").as_bytes());
+            authorization.allow(peer, hash);
+            hashes.push(hash);
+        }
+        assert!(!authorization.allows(peer, hashes[0]));
+        assert!(!authorization.allows(peer, hashes[1]));
+        assert!(authorization.allows(peer, hashes[2]));
+        assert!(authorization.allows(peer, *hashes.last().unwrap()));
+        authorization.revoke_hash(hashes[2]);
+        assert!(!authorization.allows(peer, hashes[2]));
+        authorization.clear();
+        assert!(!authorization.allows(peer, *hashes.last().unwrap()));
     }
 
     #[test]

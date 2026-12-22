@@ -6,7 +6,7 @@ use std::sync::Arc;
 use futures_util::StreamExt;
 use mist_ext_media::{
     LocalPlayer, MediaArtwork, MediaCommand, MediaMetadata, MediaProvider, MediaProviderError,
-    MediaWatcher, PlaybackStatus,
+    MediaWatch, MediaWatchControl, MediaWatcher, PlaybackStatus,
 };
 use zbus::zvariant::OwnedValue;
 use zbus::{Connection, MatchRule, MessageStream, Proxy};
@@ -47,8 +47,8 @@ impl MprisMedia {
 
 #[async_trait::async_trait]
 impl MediaProvider for MprisMedia {
-    fn watch(&self) -> Result<Box<dyn MediaWatcher>, MediaProviderError> {
-        MprisWatcher::new(self.connection.clone()).map(|watcher| Box::new(watcher) as Box<_>)
+    fn watch(&self) -> Result<MediaWatch, MediaProviderError> {
+        MprisWatcher::start(self.connection.clone())
     }
 
     async fn command(
@@ -81,33 +81,62 @@ impl MediaProvider for MprisMedia {
     }
 }
 
+#[derive(Debug)]
+enum WatcherEvent {
+    Changed,
+    Stop,
+}
+
 struct MprisWatcher {
     runtime: tokio::runtime::Runtime,
     connection: Connection,
-    changes: tokio::sync::mpsc::UnboundedReceiver<()>,
+    events: tokio::sync::mpsc::UnboundedReceiver<WatcherEvent>,
+}
+
+struct MprisWatchControl {
+    events: tokio::sync::mpsc::UnboundedSender<WatcherEvent>,
+}
+
+impl fmt::Debug for MprisWatchControl {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.debug_struct("MprisWatchControl").finish()
+    }
+}
+
+impl MediaWatchControl for MprisWatchControl {
+    fn stop(&self) {
+        let _ = self.events.send(WatcherEvent::Stop);
+    }
 }
 
 impl MprisWatcher {
-    fn new(connection: Connection) -> Result<Self, MediaProviderError> {
+    fn start(connection: Connection) -> Result<MediaWatch, MediaProviderError> {
         let runtime = watcher_runtime()?;
         let (sender, receiver) = tokio::sync::mpsc::unbounded_channel();
+        let control_sender = sender.clone();
+        let _ = sender.send(WatcherEvent::Changed);
         let watched = connection.clone();
         runtime.spawn(async move {
             if watch_signals(&watched, sender).await.is_err() {
                 // The consumer observes a closed channel and stops.
             }
         });
-        Ok(Self {
-            runtime,
-            connection,
-            changes: receiver,
+        Ok(MediaWatch {
+            watcher: Box::new(Self {
+                runtime,
+                connection,
+                events: receiver,
+            }),
+            control: Arc::new(MprisWatchControl {
+                events: control_sender,
+            }),
         })
     }
 }
 
 async fn watch_signals(
     connection: &Connection,
-    sender: tokio::sync::mpsc::UnboundedSender<()>,
+    sender: tokio::sync::mpsc::UnboundedSender<WatcherEvent>,
 ) -> Result<(), zbus::Error> {
     let name_rule = MatchRule::builder()
         .msg_type(zbus::message::Type::Signal)
@@ -141,7 +170,7 @@ async fn watch_signals(
                 }
             }
         }
-        if sender.send(()).is_err() {
+        if sender.send(WatcherEvent::Changed).is_err() {
             return Ok(());
         }
     }
@@ -166,9 +195,10 @@ fn watcher_runtime() -> Result<tokio::runtime::Runtime, MediaProviderError> {
 
 impl MediaWatcher for MprisWatcher {
     fn next(&mut self) -> Result<Option<Vec<LocalPlayer>>, MediaProviderError> {
-        let received = self.runtime.block_on(self.changes.recv());
-        if received.is_none() {
-            return Ok(None);
+        let received = self.runtime.block_on(self.events.recv());
+        match received {
+            None | Some(WatcherEvent::Stop) => return Ok(None),
+            Some(WatcherEvent::Changed) => {}
         }
         let connection = self.connection.clone();
         let players = self

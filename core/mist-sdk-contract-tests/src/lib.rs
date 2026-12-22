@@ -169,6 +169,14 @@ mod tests {
                 .insert(key, value);
             Ok(())
         }
+
+        fn secret_delete(&self, key: String) -> Result<(), HostError> {
+            self.secrets
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .remove(&key);
+            Ok(())
+        }
     }
 
     impl ExecutorHost for FakeHost {

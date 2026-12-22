@@ -16,23 +16,23 @@ import android.provider.MediaStore
 import android.util.Log
 import io.github.vafu.mist.android.R
 import io.github.vafu.mist.ext.clipboard.ClipboardContent
-import io.github.vafu.mist.ext.clipboard.Clipboard
 import io.github.vafu.mist.sdk.AppConfig
 import io.github.vafu.mist.sdk.DeviceClass
 import io.github.vafu.mist.sdk.DeviceInfo
-import io.github.vafu.mist.sdk.DeviceManager
 import io.github.vafu.mist.sdk.DeviceStatus
-import io.github.vafu.mist.ext.files.FileTransfer
-import io.github.vafu.mist.ext.media.Media
 import io.github.vafu.mist.ext.media.MediaCommandHandler
 import io.github.vafu.mist.ext.notifications.Notification
 import io.github.vafu.mist.ext.notifications.NotificationImage
 import io.github.vafu.mist.ext.notifications.NotificationKind
-import io.github.vafu.mist.ext.notifications.NotificationChannel as MistNotificationChannel
-import io.github.vafu.mist.sdk.Pairing
 import io.github.vafu.mist.sdk.PairingOffer
 import io.github.vafu.mist.sdk.Platform
+import io.github.vafu.mist.connect.MistClipboard
 import io.github.vafu.mist.connect.MistConnect
+import io.github.vafu.mist.connect.MistDevices
+import io.github.vafu.mist.connect.MistFiles
+import io.github.vafu.mist.connect.MistMedia
+import io.github.vafu.mist.connect.MistNotifications
+import io.github.vafu.mist.connect.MistPairing
 import io.github.vafu.mist.connect.MistConnectOptions
 import io.github.vafu.mist.connect.Plugin
 import io.github.vafu.mist.connect.createMistConnectWithOptions
@@ -48,7 +48,7 @@ import kotlinx.coroutines.runBlocking
 /** Owns the only Android Rust runtime, in the dedicated `:mist` process. */
 public class MistRuntimeService : Service() {
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-    private val runtimeReady = kotlinx.coroutines.CompletableDeferred<Clipboard?>()
+    private val runtimeReady = kotlinx.coroutines.CompletableDeferred<MistClipboard?>()
     private val callbacks: RemoteCallbackList<IMistCallback> = RemoteCallbackList()
 
     @Volatile
@@ -60,12 +60,12 @@ public class MistRuntimeService : Service() {
     @Volatile
     private var foregroundStarted: Boolean = false
     private var app: MistConnect? = null
-    private var devices: DeviceManager? = null
-    private var pairing: Pairing? = null
-    private var notifications: MistNotificationChannel? = null
-    private var clipboard: Clipboard? = null
-    private var files: FileTransfer? = null
-    private var media: Media? = null
+    private var devices: MistDevices? = null
+    private var pairing: MistPairing? = null
+    private var notifications: MistNotifications? = null
+    private var clipboard: MistClipboard? = null
+    private var files: MistFiles? = null
+    private var media: MistMedia? = null
     private var androidMedia: AndroidMedia? = null
     private var mediaSession: MistMediaSession? = null
 
@@ -868,21 +868,21 @@ public class MistRuntimeService : Service() {
         }
     }
 
-    private fun requireDevices(): DeviceManager =
+    private fun requireDevices(): MistDevices =
         devices ?: error("Mist runtime is not ready")
 
-    private fun requirePairing(): Pairing = pairing ?: error("Mist runtime is not ready")
+    private fun requirePairing(): MistPairing = pairing ?: error("Mist runtime is not ready")
 
-    private fun requireNotifications(): MistNotificationChannel =
+    private fun requireNotifications(): MistNotifications =
         notifications ?: error("Mist runtime is not ready")
 
-    private fun requireClipboard(): Clipboard =
+    private fun requireClipboard(): MistClipboard =
         clipboard ?: error("Mist runtime is not ready")
 
-    private fun requireFiles(): FileTransfer =
+    private fun requireFiles(): MistFiles =
         files ?: error("Mist runtime is not ready")
 
-    private fun requireMedia(): Media = media ?: error("Mist runtime is not ready")
+    private fun requireMedia(): MistMedia = media ?: error("Mist runtime is not ready")
 
     private fun createNotificationChannels() {
         val manager = getSystemService(NotificationManager::class.java)

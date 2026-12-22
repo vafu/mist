@@ -79,10 +79,10 @@ impl SecretServiceStore {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .send(command(reply_tx))
-            .map_err(|_| SecretStoreError::Failed {
+            .map_err(|_| SecretStoreError::Unavailable {
                 reason: "secret service worker is not running".to_owned(),
             })?;
-        reply_rx.recv().map_err(|_| SecretStoreError::Failed {
+        reply_rx.recv().map_err(|_| SecretStoreError::Unavailable {
             reason: "secret service worker dropped the request".to_owned(),
         })?
     }
@@ -147,7 +147,7 @@ fn delete_entry(
 }
 
 fn platform_error(error: &keyring_core::Error) -> SecretStoreError {
-    SecretStoreError::Failed {
+    SecretStoreError::Unavailable {
         reason: error.to_string(),
     }
 }

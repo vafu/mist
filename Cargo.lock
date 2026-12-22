@@ -198,19 +198,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "async-compat"
-version = "0.2.7"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3293517e7da05b02ea72ba703bf2acc2906a53b2addf2c08fb65de7a90530891"
-dependencies = [
- "futures-core",
- "futures-io",
- "once_cell",
- "pin-project-lite",
- "tokio",
-]
-
-[[package]]
 name = "async-executor"
 version = "1.14.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2677,16 +2664,17 @@ dependencies = [
 name = "mist-connect-ffi"
 version = "0.1.0"
 dependencies = [
- "async-trait",
+ "futures-util",
  "mist",
  "mist-bundle",
- "mist-ext-blobs",
  "mist-ext-clipboard",
  "mist-ext-files",
  "mist-ext-media",
  "mist-ext-notifications",
  "mist-ext-vault",
  "mist-sdk",
+ "tempfile",
+ "tokio",
  "uniffi",
 ]
 
@@ -2736,7 +2724,6 @@ version = "0.1.0"
 dependencies = [
  "async-trait",
  "futures-util",
- "iroh-blobs",
  "mist-ext-blobs",
  "mist-sdk",
  "prost",
@@ -2753,7 +2740,7 @@ version = "0.1.0"
 dependencies = [
  "async-trait",
  "futures-util",
- "iroh-blobs",
+ "iroh",
  "mist-ext-blobs",
  "mist-sdk",
  "prost",
@@ -2770,7 +2757,6 @@ version = "0.1.0"
 dependencies = [
  "async-trait",
  "futures-util",
- "iroh-blobs",
  "mist-ext-blobs",
  "mist-sdk",
  "prost",
@@ -2787,7 +2773,7 @@ version = "0.1.0"
 dependencies = [
  "async-trait",
  "futures-util",
- "iroh-blobs",
+ "iroh",
  "mist-ext-blobs",
  "mist-sdk",
  "prost",
@@ -5186,7 +5172,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2d990b553d6b9a7ee9c3ae71134674739913d52350b56152b0e613595bb5a6f"
 dependencies = [
  "anyhow",
- "async-compat",
  "bytes",
  "once_cell",
  "static_assertions",

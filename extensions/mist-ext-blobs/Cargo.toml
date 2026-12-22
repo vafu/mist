@@ -6,11 +6,15 @@ rust-version.workspace = true
 version.workspace = true
 publish = false
 
+[features]
+default = ["replica"]
+replica = ["dep:iroh-replica"]
+
 [dependencies]
 async-trait = "=0.1.89"
 iroh.workspace = true
 iroh-blobs.workspace = true
-iroh-replica.workspace = true
+iroh-replica = { workspace = true, optional = true }
 mist-sdk = { path = "../../core/mist-sdk", features = ["iroh"] }
 n0-future.workspace = true
 thiserror.workspace = true

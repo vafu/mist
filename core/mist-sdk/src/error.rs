@@ -12,6 +12,9 @@ pub enum StartupError {
     /// Device identity or extension secrets could not be read or written.
     #[error("failed to access Mist secrets: {reason}")]
     Secret { reason: String },
+    /// The runtime could not obtain a Tokio executor for binding/tasks.
+    #[error("failed to run Mist runtime executor: {reason}")]
+    Executor { reason: String },
     /// Iroh or a configured host transport could not bind the endpoint.
     #[error("failed to bind the Mist runtime: {reason}")]
     Bind { reason: String },

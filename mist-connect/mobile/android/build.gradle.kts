@@ -5,6 +5,9 @@ plugins {
 
 val irohRepository = rootProject.projectDir.resolve("../../../iroh-kmp")
 val mistRepository = rootProject.projectDir.resolve("../..")
+val mistRustInputDirs = (rootProject.extra["mistRustInputDirs"] as List<*>).map { it as java.io.File }
+val mistRustInputFiles = (rootProject.extra["mistRustInputFiles"] as List<*>).map { it as java.io.File }
+
 val nativeOutput = layout.buildDirectory.dir("native/android")
 val androidSdk = providers.environmentVariable("ANDROID_HOME")
     .orElse("${System.getProperty("user.home")}/Android/Sdk")
@@ -49,19 +52,10 @@ val buildMistNative by tasks.registering(Exec::class) {
         "--output-dir", nativeOutput.get().asFile,
         "build", "--release", "--package", "mist-connect-ffi",
     )
-    inputs.files(
-        mistRepository.resolve("Cargo.toml"),
-        mistRepository.resolve("Cargo.lock"),
-        mistRepository.resolve("core/mist-core/Cargo.toml"),
-        mistRepository.resolve("core/mist-core/build.rs"),
-        mistRepository.resolve("core/mist-sdk/Cargo.toml"),
-        mistRepository.resolve("mist-connect/ffi/Cargo.toml"),
-    )
-    inputs.dir(mistRepository.resolve("core/mist-core/proto"))
-    inputs.dir(mistRepository.resolve("core/mist-core/src"))
-    inputs.dir(mistRepository.resolve("core/mist-sdk/src"))
-    inputs.dir(mistRepository.resolve("extensions"))
-    inputs.dir(mistRepository.resolve("mist-connect/ffi/src"))
+    inputs.files(mistRustInputFiles)
+    for (dir in mistRustInputDirs) {
+        inputs.dir(dir)
+    }
     outputs.files(
         nativeOutput.map { it.file("arm64-v8a/libmist_connect.so") },
         nativeOutput.map { it.file("x86_64/libmist_connect.so") },

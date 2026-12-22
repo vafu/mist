@@ -32,15 +32,32 @@ embedding app / FFI / Linux daemon
   code does not depend on `mist-core` directly (see the `mist` facade task).
 - `extensions/mist-ext-*` own feature protocols and payload formats. Each
   registers channel(s) or raw protocol ALPNs through `Host` and keeps its own
-  service state. Extensions depend only on `mist-sdk`.
-- `mist-connect/ffi` is the UniFFI facade; `mist-connect/linux` is the `mistd`
-  daemon and `mist` D-Bus client; `mist-connect/mobile` is the KMP UI and
-  Android host.
-- `Host` is the only runtime seam an extension sees: authenticated channel
-  send/request, namespaced KV storage, secrets, device manager, and task
-  spawning. Core never decodes extension payloads. Channels negotiate
-  `mist/ch/2/<name>` ALPNs; raw protocols register their own ALPNs and are
-  gated on a trusted, paired endpoint.
+  service state. Extensions depend on `mist-sdk`; Iroh-bound extensions
+  (`mist-ext-blobs` with its `replica` feature and `mist-ext-vault`) are explicit
+  exceptions, while non-blob extensions avoid direct `iroh-blobs` types.
+- `mist-bundle` composes optional extensions. Its Cargo features (`blobs`,
+  `notifications`, `clipboard`, `files`, `media`, `vault`, `full` default) and
+  matching FFI features let minimal builds omit extensions/`iroh-replica`; the
+  default full build links every plugin.
+- `mist-connect/ffi` is the UniFFI facade. Each `MistConnect` owns a private
+  multi-thread Tokio runtime (2 workers); constructors/getters/shutdown are
+  synchronous blocking calls over it, while network/service methods are
+  `suspend` wrappers that spawn onto the owned runtime and await their join
+  handle. Service trait interfaces are not exported directly to UniFFI; concrete
+  wrapper objects (`MistDevices`, `MistFiles`, ...) and event streams are.
+  `mist-connect/linux` is the `mistd` daemon and `mist` D-Bus client;
+  `mist-connect/mobile` is the KMP UI and Android host.
+- `Host` is the only runtime seam an extension sees, split into domain traits
+  (`ChannelHost`, `KvHost`, `SecretHost`, `ExecutorHost`) plus identity/device
+  and feature-gated Iroh transport accessors. Core never decodes extension
+  payloads. Channels negotiate `mist/ch/2/<name>` ALPNs and bidirectional
+  requests use a versioned `Ok`/`Err` response envelope; raw protocols register
+  their own ALPNs and are gated on a trusted, paired endpoint. Extension
+  descriptors (id/version/channels/raw protocol ALPN bytes) are validated for
+  duplicates, cross-collisions, and reserved `mist/1`/channel ALPN namespaces.
+- Secret errors distinguish `Unavailable` (fallback allowed), `Corrupt` (propagate;
+  never rotate identity), and `Failed`. Missing identity with existing trusted
+  devices fails startup instead of generating a new key.
 
 ## Identity and persistence
 
@@ -64,7 +81,9 @@ Rust persists in SQLite below `state_directory`:
 The 32-byte Iroh device secret key and extension secrets (for example vault
 keys) live in the configured `SecretStore`: an embedding-supplied store
 (`MistFactory::secrets`), the platform keystore (`MistFactory::platform_secrets`,
-Linux Secret Service with SQLite fallback), or the SQLite fallback. Multiple
+Linux Secret Service with SQLite fallback), or the SQLite fallback. Android
+Keystore errors map decrypt/key-invalidated failures to `Corrupt` and provider
+failures to `Unavailable`. Multiple
 runtimes in one process keep separate identities, state directories, and
 secret namespaces. Existing malformed identity or device data fails startup;
 Mist never silently replaces a corrupt identity.
@@ -110,7 +129,7 @@ mist CLI ── io.github.vafu.Mist1 ── mistd ── MistRuntime + extension
 composes the full extension bundle, publishes device/connection properties and
 signals, monitors freedesktop notifications, and displays remote notifications
 through the standard notification service. Linux D-Bus/MPRIS/notification
-identity constants live in `mist_connect/linux` (`identity.rs`).
+identity constants live in `mist-connect/linux` (`identity.rs`).
 
 Android deliberately has two application processes:
 
@@ -123,7 +142,8 @@ MainActivity/Compose                MistRuntimeService (foreground)
 ```
 
 Native handles never cross Binder. The service builds an `AppConfig` from its
-private files directory and translates contract values into `Bundle` snapshots
+private files directory, calls the synchronous FFI constructor with
+`AndroidSecretStore`, and translates contract values into `Bundle` snapshots
 and asynchronous result callbacks. The shared KMP UI depends only on
 `MistController`; a future iOS host can implement that same controller
 in-process while retaining the same runtime contract. Closing or recreating an
@@ -139,6 +159,11 @@ activity does not restart the endpoint.
 - Every platform dependency entering the runtime uses a narrow trait.
 - Addresses and protobuf types stay private to extensions.
 - Production coordination is reactive: no sleeps, polling intervals, or
-  timer-driven synchronization.
-- No process-global runtime or secret identity; all configuration comes from
-  the embedding application's `AppConfig`.
+  timer-driven synchronization (outbox retries are triggered by connection
+  install/new sends, request timeout is a bounded 30s operation guard).
+- No process-global runtime or secret identity: Rust runtimes capture/inject
+  their executor handle (`MistFactory::executor` or ambient Tokio), FFI
+  `MistConnect` objects own independent runtimes, and all configuration comes
+  from the embedding application's `AppConfig`.
+- Binding without a Tokio context returns `StartupError::Executor` rather than
+  panicking.

@@ -23,7 +23,7 @@ mist-connect/
 Key decisions:
 
 - Capabilities are removed completely (no Capability types, storage, wire messages, D-Bus/CLI/UI).
-- Every feature is a separate extension crate: own `proto/`, `build.rs`, `ffi` cargo feature.
+- Every feature is a separate extension crate with its own payload/protocol; crates that carry UniFFI data types expose an optional `ffi` feature. `mist-ext-blobs` has no proto/build.rs (its transport is `iroh-blobs`), and its replica seam is behind the `replica` feature.
 - Channels: ALPN `mist/ch/2/<name>`, length-delimited protobuf payloads, core never decodes payloads.
   - one-way frame on a uni stream (`send`)
   - request/response frame on a bi stream (`request` / `ChannelHandler::handle_request`)
@@ -39,10 +39,9 @@ Key decisions:
   authorize/release/ticket). Other extensions take `Arc<dyn BlobService>` in their constructors.
 - Vaults live in `mist-ext-vault`, which owns the `iroh-replica` node, vault keys (via host secrets), and
   serves the `iroh-docs`/`iroh-gossip` ALPNs through the core protocol registry.
-- Outbox is generic: per-endpoint FIFO of `(channel, payload, optional tag)`; no feature knowledge.
+- Outbox is generic: bounded per-endpoint FIFO of `(channel, payload, optional tag)`; no feature knowledge.
   Echo suppression and notification tracking move into their extensions.
-- `ffi` feature is optional in `mist-sdk` and every `mist-ext-*`; the facade crate enables them and exports
-  `MistConnect` + `create_mist_connect[_with_media]` for mobile bindings.
+- `ffi` feature is optional in `mist-sdk` and extension crates; `mist-bundle` and `mist-connect-ffi` feature-gate optional plugins (`blobs`, `notifications`, `clipboard`, `files`, `media`, `vault`/`vaults`, `full` default). Requesting a plugin not compiled in returns `StartupError::Extension { name, reason: "plugin is not compiled into this build" }`.
 - Mobile build package becomes `mist-connect-ffi` with lib name `mist_connect`.
 
 Migration checklist:
@@ -68,9 +67,12 @@ Migration checklist:
   `AppConfig.secret_namespace` with SQLite fallback; the identity is loaded,
   migrated, or generated through the selected store.
 - `mist-sdk::executor` was removed. The SDK owns no process-global Tokio
-  runtime; the runtime captures the executor handle of the async context that
-  binds it. FFI async exports await directly and use UniFFI's Tokio compat
-  runtime.
+  runtime; Rust binding captures/injects an executor handle
+  (`MistFactory::executor` or ambient Tokio, returning `StartupError::Executor`
+  without a context). FFI `MistConnect` objects own independent multi-thread
+  Tokio runtimes: constructors/getters/shutdown block synchronously over the
+  owned runtime, and async service wrappers spawn onto its handle and await the
+  join handle. No UniFFI `async_runtime`/`async-compat` fallback is used.
 - Extension composition and descriptors continue to live outside core.
 
 ## Selective composition and custom extensions
@@ -84,9 +86,20 @@ Migration checklist:
   handles matching the selected subset. Custom Rust extensions are not exposed
   as UniFFI callbacks.
 - Extension descriptors are local composition metadata only (id, version,
-  channels, protocols). Peers rely on paired trust + per-channel behavior; no
-  capability negotiation is re-introduced in this pass (`mist/ch/2/<name>` ALPN
-  versioning remains the compatibility boundary).
+  channels, raw protocol ALPN bytes). Validation rejects empty/duplicate ids,
+  invalid/duplicate channels, duplicate protocols, channel/protocol collisions,
+  and reserved `mist/1`/`mist/ch/2/` ALPNs in both bundle and runtime attach.
+  Peers rely on paired trust + per-channel behavior; no capability negotiation is
+  re-introduced (`mist/ch/2/<name>` remains the compatibility boundary).
+- Secret errors are `Unavailable`/`Corrupt`/`Failed`; fallback only applies to
+  `Unavailable`, corrupt entries propagate, and existing trusted state without
+  an identity fails startup instead of rotating the endpoint identity.
+- Extension limits: 64 active leases per extension with oldest eviction and
+  release on shutdown; blob authorizations capped at 1024 and revoked with lease
+  release; files 512 MiB with declared/actual size verification and
+  non-overwriting inbox names; notifications/media validate actual image/
+  artwork sizes and omit failed attachments; notification activations require
+  the sender to be a recipient; files accept rejects forgotten sources.
 
 ## Transport abstraction
 
@@ -112,14 +125,17 @@ Migration checklist:
 
 - `Host` is composed of focused domain traits (`ChannelHost`, `KvHost`,
   `SecretHost`, `ExecutorHost`) plus identity/device/transport accessors.
-  Unused `send_immediate` and `secret_delete` were removed; `HostError::Executor`
-  is gone.
+  `send_immediate` was removed; `secret_delete` is retained for vault rollback.
+  Lifecycle transitions Running→ShuttingDown→Closed check Host operations
+  (`HostError::Closed`), close device/pairing streams (`DeviceError::Closed`,
+  `DeviceEventError::Closed`, `PairingError::RuntimeClosed`), roll back partial
+  extension attach registrations, and serialize attach/shutdown.
 - The runtime caches one `RuntimeDeviceManager` and returns clones from
   `Host::device_manager`.
-- Executor ownership is per runtime: binding captures the caller's Tokio
-  handle and `ExecutorHost::spawn`/`spawn_blocking` delegate to it. The SDK
-  owns no process-global runtime (feature-gated `iroh` remains out of the core
-  contract unless enabled).
+- Executor ownership is per runtime: binding uses an injected or ambient Tokio
+  handle and `ExecutorHost::spawn`/`spawn_blocking` delegate to it. The SDK owns
+  no process-global runtime (feature-gated `iroh` remains out of the core
+  contract unless enabled). FFI owns one runtime per `MistConnect`.
 
 ## Channel response envelope (v2)
 
@@ -128,9 +144,12 @@ Migration checklist:
   `Err` carries a `ChannelErrorCode` + UTF-8 message. One-way frames remain
   opaque length-delimited payloads; handler errors are logged by the runtime.
 - `ChannelHandler::handle_frame`/`handle_request` return typed `ChannelError`;
-  `Host::request` maps remote error envelopes to `HostError::RemoteError`
-  (distinct from transport failures) and rejects malformed envelopes as
-  transport errors.
+  `Host::request` validates envelope size/UTF-8/status, maps remote error
+  envelopes to `HostError::RemoteError` (distinct from transport failures),
+  rejects malformed envelopes as transport errors, and applies a 30s timeout
+  (`HostError::Timeout`). Frame limits reserve envelope overhead and substitute
+  `ChannelErrorCode::TooLarge` when a response cannot fit. `Host::send` validates
+  locally registered channels.
 
 ## Outbox bounds and flush ordering
 
@@ -138,6 +157,8 @@ Migration checklist:
   include channel/tag metadata and in-flight messages). Overflow rejects
   `Host::send` with `HostError::OutboxFull` rather than dropping frames.
 - Queue and flush state share one mutex, eliminating the lost-wakeup race
-  between the final pop and releasing the flush slot. Failed sends requeue at
-  the front and retry reactively on connection install or the next queued
-  frame; queues remain process-local (not persisted).
+  between the final pop and releasing the flush slot. Sends await stream
+  acknowledgement with a 5s timeout; no-common-ALPN/protocol errors are
+  permanent (dropped/logged), retryable failures requeue at the front and retry
+  reactively on connection install or the next queued frame; queues remain
+  process-local (not persisted).

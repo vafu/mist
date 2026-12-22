@@ -10,8 +10,37 @@ use thiserror::Error;
 /// streams; one-way frames remain opaque payloads.
 pub const CHANNEL_ALPN_PREFIX: &str = "mist/ch/2/";
 
+/// Reserved session ALPN (`mist/1`).
+pub const SESSION_ALPN: &[u8] = b"mist/1";
+
+/// Maximum size of one channel frame including its response envelope.
+pub const MAX_CHANNEL_FRAME_SIZE: usize = 16 * 1024 * 1024;
+
+/// Maximum UTF-8 bytes carried in a channel error message.
+pub const MAX_CHANNEL_ERROR_MESSAGE_BYTES: usize = 4096;
+
 /// Wire version of the channel response envelope.
 pub const CHANNEL_ENVELOPE_VERSION: u8 = 1;
+
+/// Validates a channel name (`1..=128` ASCII alphanumerics, `-`, or `_`).
+///
+/// # Errors
+///
+/// Returns a human-readable reason when the name violates the channel naming
+/// rules.
+pub fn validate_channel_name(name: &str) -> Result<(), String> {
+    if name.is_empty()
+        || name.len() > 128
+        || !name
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_')
+    {
+        return Err(format!(
+            "invalid channel name {name:?}: use 1-128 ASCII letters, digits, '-' or '_'"
+        ));
+    }
+    Ok(())
+}
 
 /// Returns the ALPN configured for `name`.
 #[must_use]
@@ -20,6 +49,7 @@ pub fn channel_alpn(name: &str) -> Vec<u8> {
 }
 
 /// Machine-readable category for a channel request failure.
+#[non_exhaustive]
 #[repr(u8)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ChannelErrorCode {
@@ -28,6 +58,7 @@ pub enum ChannelErrorCode {
     NotFound = 3,
     Rejected = 4,
     Internal = 5,
+    TooLarge = 6,
 }
 
 impl ChannelErrorCode {
@@ -38,6 +69,7 @@ impl ChannelErrorCode {
             3 => Some(Self::NotFound),
             4 => Some(Self::Rejected),
             5 => Some(Self::Internal),
+            6 => Some(Self::TooLarge),
             _ => None,
         }
     }
@@ -109,11 +141,12 @@ pub fn encode_channel_response(response: &ChannelResponse) -> Vec<u8> {
             bytes
         }
         ChannelResponse::Err(error) => {
-            let mut bytes = Vec::with_capacity(3 + error.message.len());
+            let message = truncate_utf8(&error.message, MAX_CHANNEL_ERROR_MESSAGE_BYTES);
+            let mut bytes = Vec::with_capacity(3 + message.len());
             bytes.push(CHANNEL_ENVELOPE_VERSION);
             bytes.push(1);
             bytes.push(error.code as u8);
-            bytes.extend_from_slice(error.message.as_bytes());
+            bytes.extend_from_slice(message.as_bytes());
             bytes
         }
     }
@@ -152,13 +185,26 @@ pub fn decode_channel_response(bytes: &[u8]) -> Result<ChannelResponse, ChannelE
                     "unknown channel error code {code_byte}"
                 )));
             };
-            let message = String::from_utf8_lossy(&bytes[3..]).into_owned();
+            let message = std::str::from_utf8(&bytes[3..])
+                .map_err(|_| ChannelError::invalid_request("channel error message is not UTF-8"))?
+                .to_owned();
             Ok(ChannelResponse::Err(ChannelError { code, message }))
         }
         other => Err(ChannelError::invalid_request(format!(
             "unknown channel response status {other}"
         ))),
     }
+}
+
+fn truncate_utf8(value: &str, max_bytes: usize) -> &str {
+    if value.len() <= max_bytes {
+        return value;
+    }
+    let mut end = max_bytes;
+    while !value.is_char_boundary(end) {
+        end -= 1;
+    }
+    &value[..end]
 }
 
 /// Handler for one extension channel.
@@ -223,5 +269,24 @@ mod tests {
         assert!(decode_channel_response(&[1, 9]).is_err());
         assert!(decode_channel_response(&[1, 1]).is_err());
         assert!(decode_channel_response(&[1, 1, 99]).is_err());
+        assert!(decode_channel_response(&[1, 1, 1, 0xff]).is_err());
+    }
+
+    #[test]
+    fn overlong_error_messages_are_truncated_on_a_char_boundary() {
+        let message = "x".repeat(MAX_CHANNEL_ERROR_MESSAGE_BYTES + 10);
+        let encoded = encode_channel_response(&ChannelResponse::Err(ChannelError::new(
+            ChannelErrorCode::Internal,
+            message,
+        )));
+        assert!(encoded.len() <= 3 + MAX_CHANNEL_ERROR_MESSAGE_BYTES);
+        let decoded = decode_channel_response(&encoded).unwrap();
+        match decoded {
+            ChannelResponse::Err(error) => {
+                assert_eq!(error.code, ChannelErrorCode::Internal);
+                assert_eq!(error.message.len(), MAX_CHANNEL_ERROR_MESSAGE_BYTES);
+            }
+            ChannelResponse::Ok(_) => panic!("expected error response"),
+        }
     }
 }

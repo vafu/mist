@@ -104,10 +104,6 @@ impl IrohPairing {
         })
     }
 
-    fn active_token(&self) -> Result<[u8; 32], PairingError> {
-        (*self.pending_offer.borrow()).ok_or(PairingError::NoPendingOffer)
-    }
-
     fn consume_pending_offer(&self, token: &[u8; 32]) -> Result<(), PairingError> {
         let mut consumed = false;
         self.pending_offer.send_if_modified(|pending| {
@@ -242,6 +238,9 @@ impl IrohPairing {
 #[async_trait]
 impl Pairing for IrohPairing {
     fn initiate(&self) -> Result<PairingOffer, PairingError> {
+        if !self.session.lifecycle().is_running() {
+            return Err(PairingError::RuntimeClosed);
+        }
         let mut token = [0_u8; 32];
         getrandom::fill(&mut token).map_err(|error| PairingError::TokenGeneration {
             reason: error.to_string(),
@@ -265,10 +264,16 @@ impl Pairing for IrohPairing {
     }
 
     async fn accept(&self, offer: PairingOffer) -> Result<PairedPeer, PairingError> {
+        if !self.session.lifecycle().is_running() {
+            return Err(PairingError::RuntimeClosed);
+        }
         let pairing = self.clone();
         let executor = self.session.executor().clone();
         executor
             .spawn(async move {
+                if !pairing.session.lifecycle().is_running() {
+                    return Err(PairingError::RuntimeClosed);
+                }
                 let offer = Self::parse_offer(&offer)?;
                 let pairing_addresses = offer
                     .endpoint_addr
@@ -311,14 +316,38 @@ impl Pairing for IrohPairing {
         let executor = self.session.executor().clone();
         executor
             .spawn(async move {
-                pairing.active_token()?;
-
+                let lifecycle = Arc::clone(pairing.session.lifecycle());
+                if !lifecycle.is_running() {
+                    return Err(PairingError::RuntimeClosed);
+                }
+                // Subscribe before inspecting the current token so a cancel
+                // racing between these lines cannot be lost.
                 let mut offers = pairing.pending_offer.subscribe();
+                if offers.borrow().is_none() {
+                    return Err(PairingError::NoPendingOffer);
+                }
                 loop {
+                    if !lifecycle.is_running() {
+                        return Err(PairingError::RuntimeClosed);
+                    }
+                    if offers.borrow().is_none() {
+                        return Err(if lifecycle.is_running() {
+                            PairingError::Cancelled
+                        } else {
+                            PairingError::RuntimeClosed
+                        });
+                    }
                     tokio::select! {
+                        () = lifecycle.closed() => {
+                            return Err(PairingError::RuntimeClosed);
+                        }
                         changed = offers.changed() => {
                             if changed.is_err() || offers.borrow().is_none() {
-                                return Err(PairingError::Cancelled);
+                                return Err(if lifecycle.is_running() {
+                                    PairingError::Cancelled
+                                } else {
+                                    PairingError::RuntimeClosed
+                                });
                             }
                         }
                         attempt = pairing.session.next_pairing_attempt() => {
@@ -330,6 +359,9 @@ impl Pairing for IrohPairing {
                             }) = attempt else {
                                 return Err(PairingError::RuntimeClosed);
                             };
+                            if !lifecycle.is_running() {
+                                return Err(PairingError::RuntimeClosed);
+                            }
 
                             let Some(active_token) = *offers.borrow() else {
                                 pairing.session.executor().spawn(Self::deliver_rejection(

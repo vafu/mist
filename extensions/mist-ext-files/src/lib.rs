@@ -8,11 +8,9 @@
 use std::collections::HashMap;
 use std::fmt::Debug;
 use std::path::PathBuf;
-use std::str::FromStr;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use async_trait::async_trait;
-use iroh_blobs::ticket::BlobTicket;
 use mist_ext_blobs::{BlobService, LeasedBlob};
 use mist_sdk::{ChannelError, ChannelHandler, DeviceInfo, Extension, Host};
 use prost::Message;
@@ -79,6 +77,12 @@ pub enum TransferError {
     UnknownOffer { id: String },
     #[error("the file is only available from an untrusted device")]
     UntrustedSource,
+    #[error("file exceeds the maximum allowed size")]
+    TooLarge,
+    #[error("downloaded file size is {actual}, offer declared {expected}")]
+    SizeMismatch { expected: u64, actual: u64 },
+    #[error("file executor failed: {reason}")]
+    Executor { reason: String },
     #[error("file transfer failed: {reason}")]
     Transport { reason: String },
     #[error("the Mist file offer stream is closed")]
@@ -88,21 +92,18 @@ pub enum TransferError {
 }
 
 /// Reactive stream of file offers from peers.
-#[cfg_attr(feature = "ffi", uniffi::export)]
 #[async_trait]
 pub trait FileOfferStream: Send + Sync + Debug {
     async fn next(&self) -> Result<FileOffer, TransferError>;
 }
 
 /// Reactive stream of files accepted into the inbox.
-#[cfg_attr(feature = "ffi", uniffi::export)]
 #[async_trait]
 pub trait FileInboxStream: Send + Sync + Debug {
     async fn next(&self) -> Result<ReceivedFile, TransferError>;
 }
 
 /// Shares files with trusted peers and downloads their offers.
-#[cfg_attr(feature = "ffi", uniffi::export)]
 #[async_trait]
 pub trait FileTransfer: Send + Sync + Debug {
     async fn share(&self, path: String, targets: Vec<String>) -> Result<FileShare, TransferError>;
@@ -112,6 +113,8 @@ pub trait FileTransfer: Send + Sync + Debug {
 }
 
 const CHANNEL: &str = "files";
+const MAX_FILE_BYTES: u64 = 512 * 1024 * 1024;
+const MAX_ACTIVE_LEASES: usize = 64;
 
 /// Extension implementation attached to a Mist runtime.
 #[derive(Debug)]
@@ -158,6 +161,16 @@ impl Extension for FilesExtension {
         });
         host.attach_channel(CHANNEL.to_owned(), handler)
     }
+
+    async fn shutdown(&self) -> Result<(), mist_sdk::HostError> {
+        self.shared.release_all_leases();
+        self.shared
+            .offers_by_id
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clear();
+        Ok(())
+    }
 }
 
 #[derive(Debug)]
@@ -167,7 +180,7 @@ struct Shared {
     inbox_directory: Option<PathBuf>,
     offers: broadcast::Sender<FileOffer>,
     received: broadcast::Sender<ReceivedFile>,
-    leases: Mutex<HashMap<String, LeasedBlob>>,
+    leases: Mutex<Vec<LeasedBlob>>,
     offers_by_id: Mutex<HashMap<String, FileOffer>>,
 }
 
@@ -181,7 +194,7 @@ impl Shared {
             inbox_directory,
             offers,
             received,
-            leases: Mutex::new(HashMap::new()),
+            leases: Mutex::new(Vec::new()),
             offers_by_id: Mutex::new(HashMap::new()),
         }
     }
@@ -194,6 +207,27 @@ impl Shared {
             .ok_or_else(|| TransferError::Transport {
                 reason: "extension is not attached".to_owned(),
             })
+    }
+
+    fn keep_lease(&self, blob: LeasedBlob) {
+        let mut leases = self.leases.lock().unwrap_or_else(PoisonError::into_inner);
+        while leases.len() >= MAX_ACTIVE_LEASES {
+            if let Some(oldest) = leases.first().cloned() {
+                leases.remove(0);
+                self.blobs.release(oldest.lease_id);
+            } else {
+                break;
+            }
+        }
+        leases.push(blob);
+    }
+
+    fn release_all_leases(&self) {
+        let leases =
+            std::mem::take(&mut *self.leases.lock().unwrap_or_else(PoisonError::into_inner));
+        for lease in leases {
+            self.blobs.release(lease.lease_id);
+        }
     }
 
     fn resolve_targets(
@@ -238,7 +272,10 @@ fn encode_offer(offer: &FileShare) -> wire::FileOffer {
     }
 }
 
-fn decode_offer(offer: wire::FileOffer) -> Result<wire::FileOffer, TransferError> {
+fn decode_offer(
+    offer: wire::FileOffer,
+    blobs: &Arc<dyn BlobService>,
+) -> Result<wire::FileOffer, TransferError> {
     if offer.id.is_empty() || offer.id.len() > 128 {
         return Err(TransferError::Transport {
             reason: "invalid file offer id".to_owned(),
@@ -254,10 +291,15 @@ fn decode_offer(offer: wire::FileOffer) -> Result<wire::FileOffer, TransferError
             reason: "invalid file offer size".to_owned(),
         });
     }
-    let ticket = BlobTicket::from_str(&offer.ticket).map_err(|_| TransferError::Transport {
-        reason: "invalid file offer ticket".to_owned(),
-    })?;
-    if ticket.recursive() {
+    if offer.size > MAX_FILE_BYTES {
+        return Err(TransferError::TooLarge);
+    }
+    let ticket = blobs
+        .inspect_ticket(&offer.ticket)
+        .map_err(|_| TransferError::Transport {
+            reason: "invalid file offer ticket".to_owned(),
+        })?;
+    if ticket.recursive {
         return Err(TransferError::Transport {
             reason: "invalid file offer ticket".to_owned(),
         });
@@ -297,6 +339,9 @@ impl FileTransfer for FilesService {
         if metadata.len() == 0 {
             return Err(TransferError::Empty { path });
         }
+        if metadata.len() > MAX_FILE_BYTES {
+            return Err(TransferError::TooLarge);
+        }
         let name = std::path::Path::new(&path)
             .file_name()
             .and_then(|name| name.to_str())
@@ -315,11 +360,7 @@ impl FileTransfer for FilesService {
                 reason: error.to_string(),
             })?;
         let id = blob.hash.clone();
-        self.shared
-            .leases
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .insert(id.clone(), blob.clone());
+        self.shared.keep_lease(blob.clone());
         let share = FileShare {
             id,
             name,
@@ -353,6 +394,12 @@ impl FileTransfer for FilesService {
     }
 
     async fn accept(&self, offer: FileOffer) -> Result<String, TransferError> {
+        let host = self.shared.host()?;
+        let source_device = host
+            .device_manager()
+            .get(offer.source_endpoint_id.clone())
+            .map_err(|_| TransferError::UntrustedSource)?
+            .device;
         let known = self
             .shared
             .offers_by_id
@@ -366,35 +413,57 @@ impl FileTransfer for FilesService {
         if known.source_endpoint_id != offer.source_endpoint_id || known.ticket != offer.ticket {
             return Err(TransferError::UnknownOffer { id: offer.id });
         }
+        if offer.size == 0 || offer.size > MAX_FILE_BYTES {
+            return Err(TransferError::TooLarge);
+        }
         let inbox = self
             .shared
             .inbox_directory
             .clone()
             .ok_or(TransferError::InboxNotConfigured)?;
-        let ticket = BlobTicket::from_str(&offer.ticket).map_err(|_| TransferError::Transport {
-            reason: "invalid file offer ticket".to_owned(),
-        })?;
-        let hash = ticket.hash();
-        let hex = hash.to_hex();
+        let ticket = self
+            .shared
+            .blobs
+            .inspect_ticket(&offer.ticket)
+            .map_err(|error| TransferError::Transport {
+                reason: error.to_string(),
+            })?;
+        if ticket.recursive || ticket.provider_id != offer.source_endpoint_id {
+            return Err(TransferError::UntrustedSource);
+        }
         self.shared
             .blobs
-            .download(&offer.source_endpoint_id, &hex)
+            .download(&offer.source_endpoint_id, &ticket.hash)
             .await
             .map_err(|error| TransferError::Transport {
                 reason: error.to_string(),
             })?;
+        let actual = self
+            .shared
+            .blobs
+            .blob_size(&ticket.hash)
+            .await
+            .map_err(|error| TransferError::Transport {
+                reason: error.to_string(),
+            })?;
+        if actual != offer.size {
+            return Err(TransferError::SizeMismatch {
+                expected: offer.size,
+                actual,
+            });
+        }
         let file_name = safe_file_name(&offer.name)?;
         let path = self
             .shared
             .blobs
-            .export(&hex, inbox.clone(), file_name)
+            .export_unique(&ticket.hash, inbox.clone(), file_name)
             .await
             .map_err(|error| TransferError::Destination {
                 reason: error.to_string(),
             })?;
         let _ = self.shared.received.send(ReceivedFile {
             source_endpoint_id: offer.source_endpoint_id,
-            source_device: offer.source_device,
+            source_device,
             name: offer.name,
             path: path.to_string_lossy().into_owned(),
             size: offer.size,
@@ -459,23 +528,28 @@ impl ChannelHandler for FilesHandler {
     async fn handle_frame(&self, source: String, payload: Vec<u8>) -> Result<(), ChannelError> {
         let offer =
             wire::FileOffer::decode(payload.as_slice()).map_err(|error| error.to_string())?;
-        let offer = decode_offer(offer).map_err(|error| error.to_string())?;
-        let ticket = BlobTicket::from_str(&offer.ticket)
-            .map_err(|_| "invalid file offer ticket".to_owned())?;
-        if ticket.addr().id.to_string() != source {
+        let offer = decode_offer(offer, &self.shared.blobs).map_err(|error| error.to_string())?;
+        let ticket = self
+            .shared
+            .blobs
+            .inspect_ticket(&offer.ticket)
+            .map_err(|error| error.to_string())?;
+        if ticket.recursive || ticket.provider_id != source {
             return Err("file offer is not from the sending endpoint"
                 .to_owned()
                 .into());
         }
         let host = self.shared.host().map_err(|error| error.to_string())?;
-        let source_device = host.device_manager().get(source.clone()).map_or_else(
-            |_| DeviceInfo {
-                display_name: source.clone(),
-                device_class: mist_sdk::DeviceClass::Other,
-                platform: mist_sdk::Platform::Other,
-            },
-            |device| device.device,
-        );
+        let source_device = host
+            .device_manager()
+            .get(source.clone())
+            .map_err(|_| {
+                ChannelError::new(
+                    mist_sdk::ChannelErrorCode::Rejected,
+                    "file offer from an unpaired device",
+                )
+            })?
+            .device;
         let event = FileOffer {
             source_endpoint_id: source,
             source_device,
@@ -491,6 +565,91 @@ impl ChannelHandler for FilesHandler {
             .insert(event.id.clone(), event.clone());
         let _ = self.shared.offers.send(event);
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use mist_ext_blobs::{BlobError, BlobTicketInfo, ReplicaNode};
+
+    #[derive(Debug)]
+    struct DummyBlobs {
+        recursive: bool,
+    }
+
+    #[async_trait]
+    impl BlobService for DummyBlobs {
+        async fn import_file(&self, _path: PathBuf) -> Result<LeasedBlob, BlobError> {
+            Err(BlobError::NotAttached)
+        }
+        async fn download(&self, _provider: &str, _hash: &str) -> Result<(), BlobError> {
+            Err(BlobError::NotAttached)
+        }
+        async fn export(
+            &self,
+            _hash: &str,
+            _directory: PathBuf,
+            _file_name: &str,
+        ) -> Result<PathBuf, BlobError> {
+            Err(BlobError::NotAttached)
+        }
+        async fn export_unique(
+            &self,
+            _hash: &str,
+            _directory: PathBuf,
+            _file_name: &str,
+        ) -> Result<PathBuf, BlobError> {
+            Err(BlobError::NotAttached)
+        }
+        fn inspect_ticket(&self, ticket: &str) -> Result<BlobTicketInfo, BlobError> {
+            Ok(BlobTicketInfo {
+                provider_id: "peer".to_owned(),
+                hash: ticket.to_owned(),
+                recursive: self.recursive,
+            })
+        }
+        fn hash_raw(&self, _hash: &str) -> Result<Vec<u8>, BlobError> {
+            Ok(vec![0_u8; 32])
+        }
+        async fn blob_size(&self, _hash: &str) -> Result<u64, BlobError> {
+            Err(BlobError::NotAttached)
+        }
+        fn authorize(&self, _endpoint_id: &str, _hash: &str) {}
+        fn release(&self, _lease_id: u64) {}
+        fn ticket(&self, _hash: &str) -> Result<String, BlobError> {
+            Err(BlobError::NotAttached)
+        }
+        async fn open_replica_node(
+            &self,
+            _endpoint: iroh::Endpoint,
+            _docs_directory: Option<PathBuf>,
+        ) -> Result<Arc<dyn ReplicaNode>, BlobError> {
+            Err(BlobError::NotAttached)
+        }
+        async fn shutdown(&self) -> Result<(), BlobError> {
+            Ok(())
+        }
+    }
+
+    fn offer(size: u64, ticket: &str) -> wire::FileOffer {
+        wire::FileOffer {
+            id: "id".to_owned(),
+            name: "file.bin".to_owned(),
+            size,
+            ticket: ticket.to_owned(),
+        }
+    }
+
+    #[test]
+    fn decode_offer_rejects_oversized_and_recursive_tickets() {
+        let blobs: Arc<dyn BlobService> = Arc::new(DummyBlobs { recursive: false });
+        let decoded = decode_offer(offer(10, "ticket"), &blobs).unwrap();
+        assert_eq!(decoded.size, 10);
+        let error = decode_offer(offer(MAX_FILE_BYTES + 1, "ticket"), &blobs).unwrap_err();
+        assert!(matches!(error, TransferError::TooLarge));
+        let recursive: Arc<dyn BlobService> = Arc::new(DummyBlobs { recursive: true });
+        assert!(decode_offer(offer(10, "ticket"), &recursive).is_err());
     }
 }
 

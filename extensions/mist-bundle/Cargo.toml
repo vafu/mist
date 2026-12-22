@@ -6,20 +6,30 @@ rust-version.workspace = true
 version.workspace = true
 publish = false
 
+[features]
+default = ["full"]
+blobs = ["dep:mist-ext-blobs"]
+notifications = ["blobs", "dep:mist-ext-notifications"]
+clipboard = ["blobs", "dep:mist-ext-clipboard"]
+files = ["blobs", "dep:mist-ext-files"]
+media = ["blobs", "dep:mist-ext-media"]
+vault = ["blobs", "mist-ext-blobs/replica", "dep:mist-ext-vault"]
+full = ["blobs", "notifications", "clipboard", "files", "media", "vault"]
+
 [dependencies]
 mist = { path = "../../core/mist" }
 mist-sdk = { path = "../../core/mist-sdk", features = ["iroh"] }
-mist-ext-blobs = { path = "../mist-ext-blobs" }
-mist-ext-clipboard = { path = "../mist-ext-clipboard" }
-mist-ext-files = { path = "../mist-ext-files" }
-mist-ext-media = { path = "../mist-ext-media" }
-mist-ext-notifications = { path = "../mist-ext-notifications" }
-mist-ext-vault = { path = "../mist-ext-vault" }
+mist-ext-blobs = { path = "../mist-ext-blobs", default-features = false, optional = true }
+mist-ext-clipboard = { path = "../mist-ext-clipboard", optional = true }
+mist-ext-files = { path = "../mist-ext-files", optional = true }
+mist-ext-media = { path = "../mist-ext-media", optional = true }
+mist-ext-notifications = { path = "../mist-ext-notifications", optional = true }
+mist-ext-vault = { path = "../mist-ext-vault", optional = true }
+tokio.workspace = true
 
 [dev-dependencies]
 async-trait = "=0.1.89"
 tempfile.workspace = true
-tokio.workspace = true
 
 [lints]
 workspace = true

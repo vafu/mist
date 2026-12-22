@@ -17,7 +17,7 @@ iroh.workspace = true
 iroh-docs.workspace = true
 iroh-gossip.workspace = true
 iroh-replica.workspace = true
-mist-ext-blobs = { path = "../mist-ext-blobs" }
+mist-ext-blobs = { path = "../mist-ext-blobs", features = ["replica"] }
 mist-sdk = { path = "../../core/mist-sdk", features = ["iroh"] }
 prost.workspace = true
 serde.workspace = true

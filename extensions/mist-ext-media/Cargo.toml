@@ -13,9 +13,8 @@ ffi = ["dep:uniffi", "mist-sdk/ffi"]
 [dependencies]
 async-trait = "=0.1.89"
 futures-util.workspace = true
-iroh-blobs.workspace = true
 mist-ext-blobs = { path = "../mist-ext-blobs" }
-mist-sdk = { path = "../../core/mist-sdk", features = ["iroh"] }
+mist-sdk = { path = "../../core/mist-sdk" }
 prost.workspace = true
 thiserror.workspace = true
 tokio.workspace = true

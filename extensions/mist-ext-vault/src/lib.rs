@@ -1,5 +1,6 @@
 #![allow(clippy::missing_errors_doc)]
 #![allow(clippy::unused_self)]
+#![allow(clippy::too_many_lines)]
 //! Encrypted vault extension for Mist.
 //!
 //! This extension owns the `iroh-replica` node, vault metadata, local directory
@@ -80,10 +81,11 @@ pub enum VaultError {
     InvalidPath { reason: String },
     #[error("vault path is already bound: {path}")]
     PathInUse { path: String },
+    #[error("vault executor failed: {reason}")]
+    Executor { reason: String },
 }
 
 /// Resolves vaults to local directories.
-#[cfg_attr(feature = "ffi", uniffi::export)]
 #[async_trait]
 pub trait VaultResolver: Send + Sync + Debug {
     fn resolve(&self, vault_id: String) -> Result<String, VaultError>;
@@ -92,7 +94,6 @@ pub trait VaultResolver: Send + Sync + Debug {
 }
 
 /// Creates, lists, and grants access to encrypted vaults.
-#[cfg_attr(feature = "ffi", uniffi::export)]
 #[async_trait]
 pub trait Vaults: Send + Sync + Debug {
     async fn create(&self, name: String, path: String) -> Result<Vault, VaultError>;
@@ -165,10 +166,7 @@ impl Extension for VaultExtension {
             id: "vault".to_owned(),
             version: "1".to_owned(),
             channels: vec![CHANNEL.to_owned()],
-            protocols: IrohNode::alpns()
-                .iter()
-                .map(|alpn| String::from_utf8_lossy(alpn).into_owned())
-                .collect(),
+            protocols: IrohNode::alpns().iter().map(|alpn| alpn.to_vec()).collect(),
         }
     }
 
@@ -278,6 +276,13 @@ impl Shared {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .insert(vault_id, vault);
+    }
+
+    fn registry_remove(&self, vault_id: &str) {
+        self.registry
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(vault_id);
     }
 
     fn load_key(&self, host: &Arc<dyn Host>, vault_id: &str) -> Result<VaultKey, VaultError> {
@@ -448,6 +453,7 @@ struct VaultService {
 
 #[async_trait]
 impl Vaults for VaultService {
+    #[allow(clippy::too_many_lines)]
     async fn create(&self, name: String, path: String) -> Result<Vault, VaultError> {
         let name = name.trim().to_owned();
         if name.is_empty() || name.chars().count() > 128 {
@@ -455,7 +461,17 @@ impl Vaults for VaultService {
         }
         let host = self.shared.host()?;
         let path = PathBuf::from(path);
-        canonical_directory(&path)?;
+        let canonical = canonical_directory(&path)?;
+        let location_key = format!("location:{}", canonical.display());
+        if host
+            .kv_get(KV_NAMESPACE.to_owned(), location_key.clone())
+            .map_err(|error| storage(&error))?
+            .is_some()
+        {
+            return Err(VaultError::PathInUse {
+                path: canonical.to_string_lossy().into_owned(),
+            });
+        }
         let node = self.shared.node()?;
         let replica = node
             .create_vault()
@@ -465,36 +481,62 @@ impl Vaults for VaultService {
             })?;
         let vault_id = replica.vault_id().as_str().to_owned();
         let key = VaultKey::generate();
-        host.secret_set(format!("vault-key:{vault_id}"), key.to_bytes().to_vec())
-            .map_err(|error| VaultError::Secret {
-                reason: error.to_string(),
-            })?;
-        let vault = ReplicaVault::new(replica, key);
-        self.shared.registry_insert(vault_id.clone(), vault);
-        let stored = StoredVault {
-            vault_id: vault_id.clone(),
-            name: name.clone(),
-            access: VaultAccess::Write,
-        };
-        self.shared
-            .kv_set_json(&host, &format!("vault:{}", stored.vault_id), &stored)?;
-        let members_key = format!("member:{}:{}", stored.vault_id, host.endpoint_id());
-        self.shared.kv_set_json(
-            &host,
-            &members_key,
-            &StoredMember {
-                vault_id: stored.vault_id.clone(),
-                endpoint_id: host.endpoint_id(),
+        let result = async {
+            host.secret_set(format!("vault-key:{vault_id}"), key.to_bytes().to_vec())
+                .map_err(|error| VaultError::Secret {
+                    reason: error.to_string(),
+                })?;
+            let vault = ReplicaVault::new(replica, key);
+            self.shared.registry_insert(vault_id.clone(), vault);
+            let stored = StoredVault {
+                vault_id: vault_id.clone(),
+                name: name.clone(),
                 access: VaultAccess::Write,
-                granted: true,
-            },
-        )?;
-        self.shared.bind_location(&host, &stored.vault_id, &path)?;
-        Ok(Vault {
-            vault_id: stored.vault_id,
-            name,
-            access: VaultAccess::Write,
-        })
+            };
+            self.shared
+                .kv_set_json(&host, &format!("vault:{}", stored.vault_id), &stored)?;
+            let members_key = format!("member:{}:{}", stored.vault_id, host.endpoint_id());
+            self.shared.kv_set_json(
+                &host,
+                &members_key,
+                &StoredMember {
+                    vault_id: stored.vault_id.clone(),
+                    endpoint_id: host.endpoint_id(),
+                    access: VaultAccess::Write,
+                    granted: true,
+                },
+            )?;
+            self.shared
+                .bind_location(&host, &stored.vault_id, &canonical)?;
+            Ok::<(String, String), VaultError>((stored.vault_id, name.clone()))
+        }
+        .await;
+        match result {
+            Ok((vault_id, name)) => Ok(Vault {
+                vault_id,
+                name,
+                access: VaultAccess::Write,
+            }),
+            Err(error) => {
+                self.shared.registry_remove(&vault_id);
+                let _ = host.kv_delete(KV_NAMESPACE.to_owned(), format!("vault:{vault_id}"));
+                let _ = host.kv_delete(
+                    KV_NAMESPACE.to_owned(),
+                    format!("member:{vault_id}:{}", host.endpoint_id()),
+                );
+                let location_ours = host
+                    .kv_get(KV_NAMESPACE.to_owned(), location_key.clone())
+                    .ok()
+                    .flatten()
+                    .and_then(|bytes| serde_json::from_slice::<StoredLocation>(&bytes).ok())
+                    .is_some_and(|location| location.vault_id == vault_id);
+                if location_ours {
+                    let _ = host.kv_delete(KV_NAMESPACE.to_owned(), location_key);
+                }
+                let _ = host.secret_delete(format!("vault-key:{vault_id}"));
+                Err(error)
+            }
+        }
     }
 
     fn list(&self) -> Result<Vec<Vault>, VaultError> {
@@ -595,14 +637,23 @@ impl Vaults for VaultService {
                 .map_err(|error| VaultError::Replication {
                     reason: error.to_string(),
                 })?;
+        let member_key = format!("member:{vault_id}:{endpoint_id}");
+        let previous: Option<StoredMember> = self.shared.kv_get_json(&host, &member_key)?;
         let member = StoredMember {
             vault_id: vault_id.clone(),
             endpoint_id: endpoint_id.clone(),
             access,
             granted: false,
         };
-        self.shared
-            .kv_set_json(&host, &format!("member:{vault_id}:{endpoint_id}"), &member)?;
+        self.shared.kv_set_json(&host, &member_key, &member)?;
+        let restore_member = || match &previous {
+            Some(previous) => {
+                let _ = self.shared.kv_set_json(&host, &member_key, previous);
+            }
+            None => {
+                let _ = host.kv_delete(KV_NAMESPACE.to_owned(), member_key.clone());
+            }
+        };
         let request = wire::VaultFrame {
             body: Some(wire::vault_frame::Body::Grant(wire::VaultGrant {
                 vault_id: vault_id.clone(),
@@ -613,17 +664,27 @@ impl Vaults for VaultService {
             })),
         }
         .encode_to_vec();
-        let response = host
+        let response = match host
             .request(endpoint_id.clone(), CHANNEL.to_owned(), request)
             .await
-            .map_err(|error| VaultError::Distribution {
-                reason: error.to_string(),
-            })?;
-        let ack = wire::VaultFrame::decode(response.as_slice()).map_err(|error| {
-            VaultError::Distribution {
-                reason: error.to_string(),
+        {
+            Ok(response) => response,
+            Err(error) => {
+                restore_member();
+                return Err(VaultError::Distribution {
+                    reason: error.to_string(),
+                });
             }
-        })?;
+        };
+        let ack = match wire::VaultFrame::decode(response.as_slice()) {
+            Ok(ack) => ack,
+            Err(error) => {
+                restore_member();
+                return Err(VaultError::Distribution {
+                    reason: error.to_string(),
+                });
+            }
+        };
         let accepted = matches!(
             ack.body,
             Some(wire::vault_frame::Body::Ack(wire::VaultGrantAck {
@@ -632,6 +693,7 @@ impl Vaults for VaultService {
             }))
         );
         if !accepted {
+            restore_member();
             return Err(VaultError::Distribution {
                 reason: "vault grant was rejected".to_owned(),
             });
@@ -640,8 +702,7 @@ impl Vaults for VaultService {
             granted: true,
             ..member
         };
-        self.shared
-            .kv_set_json(&host, &format!("member:{vault_id}:{endpoint_id}"), &member)?;
+        self.shared.kv_set_json(&host, &member_key, &member)?;
         Ok(VaultMember {
             vault_id,
             endpoint_id,

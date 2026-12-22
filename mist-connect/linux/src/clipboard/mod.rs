@@ -1,7 +1,8 @@
 //! Platform clipboard contract for the Linux host.
 //!
-//! The core runtime owns echo suppression and message scheduling; this module
-//! only observes and applies native clipboard content.
+//! Echo suppression and clipboard message scheduling live in
+//! `mist-ext-clipboard`; this module only observes and applies native clipboard
+//! content.
 
 mod wayland;
 

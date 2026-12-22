@@ -8,7 +8,6 @@
 use std::collections::HashMap;
 use std::fmt::Debug;
 use std::path::PathBuf;
-use std::str::FromStr;
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
 
 use async_trait::async_trait;
@@ -131,10 +130,11 @@ pub enum MediaError {
     Closed,
     #[error("media subscriber missed {count} events")]
     Lagged { count: u64 },
+    #[error("media executor failed: {reason}")]
+    Executor { reason: String },
 }
 
 /// Event-driven stream of media player changes.
-#[cfg_attr(feature = "ffi", uniffi::export)]
 #[async_trait]
 pub trait MediaEventStream: Send + Sync + Debug {
     async fn next(&self) -> Result<MediaEvent, MediaError>;
@@ -147,7 +147,6 @@ pub trait MediaCommandHandler: Send + Sync + Debug {
 }
 
 /// Media players visible to this runtime, local and remote.
-#[cfg_attr(feature = "ffi", uniffi::export)]
 #[async_trait]
 pub trait Media: Send + Sync + Debug {
     fn list(&self) -> Vec<MediaPlayer>;
@@ -183,10 +182,21 @@ impl LocalPlayer {
     }
 }
 
+/// Control handle for stopping a blocking media watcher.
+pub trait MediaWatchControl: Send + Sync + Debug {
+    fn stop(&self);
+}
+
+/// Watcher plus its cancellation control.
+pub struct MediaWatch {
+    pub watcher: Box<dyn MediaWatcher>,
+    pub control: Arc<dyn MediaWatchControl>,
+}
+
 /// Platform media integration seam.
 #[async_trait]
 pub trait MediaProvider: Send + Sync + Debug {
-    fn watch(&self) -> Result<Box<dyn MediaWatcher>, MediaProviderError>;
+    fn watch(&self) -> Result<MediaWatch, MediaProviderError>;
     async fn command(
         &self,
         player_id: &str,
@@ -205,6 +215,7 @@ const MAX_MEDIA_NAME_LENGTH: usize = 256;
 const MAX_MEDIA_TEXT_LENGTH: usize = 512;
 const MAX_MEDIA_ART_URL_LENGTH: usize = 4096;
 const MAX_MEDIA_ARTWORK_BYTES: u64 = 4 * 1024 * 1024;
+const MAX_ACTIVE_LEASES: usize = 64;
 
 /// Extension implementation attached to a Mist runtime.
 #[derive(Debug)]
@@ -215,8 +226,8 @@ pub struct MediaExtension {
 
 impl MediaExtension {
     #[must_use]
-    pub fn new(blobs: Arc<dyn BlobService>) -> Arc<Self> {
-        let shared = Arc::new(Shared::new(blobs));
+    pub fn new(blobs: Arc<dyn BlobService>, download_directory: PathBuf) -> Arc<Self> {
+        let shared = Arc::new(Shared::new(blobs, download_directory));
         let media = Arc::new(MediaService {
             shared: Arc::clone(&shared),
         });
@@ -228,32 +239,70 @@ impl MediaExtension {
         self.media.clone()
     }
 
-    /// Attaches the platform media backend and starts watching it.
+    /// Stores the platform media backend. Watching starts when the extension
+    /// is attached (or immediately if already attached).
     pub fn attach_media(self: &Arc<Self>, provider: &Arc<dyn MediaProvider>) {
         *self
             .shared
             .provider
             .lock()
             .unwrap_or_else(PoisonError::into_inner) = Some((*provider).clone());
-        let Some(watcher) = provider.watch().ok() else {
+        if self
+            .shared
+            .host
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .is_some()
+        {
+            self.start_watching();
+        }
+    }
+
+    fn start_watching(self: &Arc<Self>) {
+        let mut control_slot = self
+            .shared
+            .watcher_control
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if control_slot.is_some() {
+            return;
+        }
+        let Some(provider) = self
+            .shared
+            .provider
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+        else {
             return;
         };
-        self.shared.publish_snapshot();
+        let Ok(watch) = provider.watch() else {
+            return;
+        };
+        *control_slot = Some(Arc::clone(&watch.control));
+        drop(control_slot);
+        let host = self
+            .shared
+            .host
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        let Some(host) = host else {
+            return;
+        };
+        let mut watcher = watch.watcher;
         let shared = Arc::clone(&self.shared);
-        let worker = Arc::clone(&shared);
-        shared.spawn_blocking(move || {
-            let mut watcher = watcher;
+        host.spawn_blocking(Box::new(move || {
             loop {
                 match watcher.next() {
                     Ok(Some(players)) => {
-                        worker.set_local(&players);
-                        worker.publish_snapshot();
+                        shared.set_local(&players);
+                        shared.publish_snapshot();
                     }
                     Ok(None) | Err(_) => return,
                 }
             }
-        });
-        let _ = provider;
+        }));
     }
 
     /// Registers a callback handler for inbound media commands.
@@ -286,7 +335,54 @@ impl Extension for MediaExtension {
         let handler: Arc<dyn ChannelHandler> = Arc::new(MediaHandler {
             shared: Arc::clone(&self.shared),
         });
-        host.attach_channel(CHANNEL.to_owned(), handler)
+        host.attach_channel(CHANNEL.to_owned(), handler)?;
+        // Callers hold an Arc<MediaExtension>; a raw pointer is not needed
+        // because watching only needs Shared plus the provider control.
+        let provider = self
+            .shared
+            .provider
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        if let Some(provider) = provider {
+            let watch = provider
+                .watch()
+                .map_err(|error| mist_sdk::HostError::Other(error.to_string()))?;
+            *self
+                .shared
+                .watcher_control
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner) = Some(Arc::clone(&watch.control));
+            let mut watcher = watch.watcher;
+            let shared = Arc::clone(&self.shared);
+            host.spawn_blocking(Box::new(move || {
+                loop {
+                    match watcher.next() {
+                        Ok(Some(players)) => {
+                            shared.set_local(&players);
+                            shared.publish_snapshot();
+                        }
+                        Ok(None) | Err(_) => return,
+                    }
+                }
+            }));
+        }
+        self.shared.publish_snapshot();
+        Ok(())
+    }
+
+    async fn shutdown(&self) -> Result<(), mist_sdk::HostError> {
+        if let Some(control) = self
+            .shared
+            .watcher_control
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take()
+        {
+            control.stop();
+        }
+        self.shared.release_all_leases();
+        Ok(())
     }
 }
 
@@ -294,6 +390,8 @@ impl Extension for MediaExtension {
 struct Shared {
     host: Mutex<Option<Arc<dyn Host>>>,
     blobs: Arc<dyn BlobService>,
+    download_directory: PathBuf,
+    watcher_control: Mutex<Option<Arc<dyn MediaWatchControl>>>,
     local_device: Mutex<DeviceInfo>,
     local: RwLock<Vec<MediaPlayer>>,
     remote: RwLock<HashMap<String, (DeviceInfo, Vec<MediaPlayer>)>>,
@@ -304,11 +402,13 @@ struct Shared {
 }
 
 impl Shared {
-    fn new(blobs: Arc<dyn BlobService>) -> Self {
+    fn new(blobs: Arc<dyn BlobService>, download_directory: PathBuf) -> Self {
         let (events, _) = broadcast::channel(128);
         Self {
             host: Mutex::new(None),
             blobs,
+            download_directory,
+            watcher_control: Mutex::new(None),
             local_device: Mutex::new(DeviceInfo {
                 display_name: String::new(),
                 device_class: mist_sdk::DeviceClass::Other,
@@ -320,19 +420,6 @@ impl Shared {
             provider: Mutex::new(None),
             command_handler: Mutex::new(None),
             leases: Mutex::new(Vec::new()),
-        }
-    }
-
-    fn spawn_blocking(&self, task: impl FnOnce() + Send + 'static) {
-        let host = self
-            .host
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone();
-        if let Some(host) = host {
-            host.spawn_blocking(Box::new(task));
-        } else {
-            std::thread::spawn(task);
         }
     }
 
@@ -362,10 +449,24 @@ impl Shared {
     }
 
     fn keep_lease(&self, blob: LeasedBlob) {
-        self.leases
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .push(blob);
+        let mut leases = self.leases.lock().unwrap_or_else(PoisonError::into_inner);
+        while leases.len() >= MAX_ACTIVE_LEASES {
+            if let Some(oldest) = leases.first().cloned() {
+                leases.remove(0);
+                self.blobs.release(oldest.lease_id);
+            } else {
+                break;
+            }
+        }
+        leases.push(blob);
+    }
+
+    fn release_all_leases(&self) {
+        let leases =
+            std::mem::take(&mut *self.leases.lock().unwrap_or_else(PoisonError::into_inner));
+        for lease in leases {
+            self.blobs.release(lease.lease_id);
+        }
     }
 
     fn list(&self) -> Vec<MediaPlayer> {
@@ -524,12 +625,12 @@ impl Shared {
         for target in targets {
             self.blobs.authorize(target, &blob.hash);
         }
-        let hash = iroh_blobs::Hash::from_str(&blob.hash).ok()?;
+        let hash_bytes = self.blobs.hash_raw(&blob.hash).ok()?;
         self.keep_lease(blob.clone());
         Some(wire::MediaArtwork {
             mime_type: artwork.mime_type.clone(),
             size,
-            sha256: hash.as_bytes().to_vec(),
+            sha256: hash_bytes,
             ticket: blob.ticket,
         })
     }
@@ -552,7 +653,12 @@ fn local_player(device: &DeviceInfo, player: &LocalPlayer) -> MediaPlayer {
     }
 }
 
-fn remote_player(endpoint_id: &str, device: &DeviceInfo, player: &wire::MediaState) -> MediaPlayer {
+fn remote_player(
+    endpoint_id: &str,
+    device: &DeviceInfo,
+    player: &wire::MediaState,
+    artwork: Option<MediaArtwork>,
+) -> MediaPlayer {
     let metadata = player.metadata.as_ref();
     MediaPlayer {
         id: player.player_id.clone(),
@@ -570,10 +676,10 @@ fn remote_player(endpoint_id: &str, device: &DeviceInfo, player: &wire::MediaSta
             artist: metadata.map(|m| m.artist.clone()).unwrap_or_default(),
             album: metadata.map(|m| m.album.clone()).unwrap_or_default(),
             art_url: metadata.map(|m| m.art_url.clone()).unwrap_or_default(),
-            artwork: None,
+            artwork: artwork.clone(),
             duration_ms: metadata.filter(|m| m.has_duration).map(|m| m.duration_ms),
         },
-        artwork_path: None,
+        artwork_path: artwork.map(|artwork| artwork.path),
         capabilities: {
             let capabilities = player.capabilities.as_ref();
             let mut commands = Vec::new();
@@ -771,6 +877,52 @@ struct MediaHandler {
     shared: Arc<Shared>,
 }
 
+impl MediaHandler {
+    async fn download_artwork(
+        &self,
+        source: &str,
+        artwork: &wire::MediaArtwork,
+    ) -> Option<MediaArtwork> {
+        if !artwork.mime_type.starts_with("image/")
+            || artwork.size == 0
+            || artwork.size > MAX_MEDIA_ARTWORK_BYTES
+        {
+            return None;
+        }
+        let ticket = self.shared.blobs.inspect_ticket(&artwork.ticket).ok()?;
+        if ticket.recursive || ticket.provider_id != source {
+            return None;
+        }
+        let hash_bytes = self.shared.blobs.hash_raw(&ticket.hash).ok()?;
+        if hash_bytes != artwork.sha256 {
+            return None;
+        }
+        self.shared
+            .blobs
+            .download(source, &ticket.hash)
+            .await
+            .ok()?;
+        let actual = self.shared.blobs.blob_size(&ticket.hash).await.ok()?;
+        if actual != artwork.size || actual > MAX_MEDIA_ARTWORK_BYTES {
+            return None;
+        }
+        let path = self
+            .shared
+            .blobs
+            .export_unique(
+                &ticket.hash,
+                self.shared.download_directory.clone(),
+                &format!("{}.art", ticket.hash),
+            )
+            .await
+            .ok()?;
+        Some(MediaArtwork {
+            mime_type: artwork.mime_type.clone(),
+            path: path.to_string_lossy().into_owned(),
+        })
+    }
+}
+
 #[async_trait]
 impl ChannelHandler for MediaHandler {
     async fn handle_frame(&self, source: String, payload: Vec<u8>) -> Result<(), ChannelError> {
@@ -779,14 +931,16 @@ impl ChannelHandler for MediaHandler {
         let host = self.shared.host().map_err(|error| error.to_string())?;
         match frame.body {
             Some(wire::media_frame::Body::Snapshot(snapshot)) => {
-                let device = host.device_manager().get(source.clone()).map_or_else(
-                    |_| DeviceInfo {
-                        display_name: source.clone(),
-                        device_class: mist_sdk::DeviceClass::Other,
-                        platform: mist_sdk::Platform::Other,
-                    },
-                    |device| device.device,
-                );
+                let device = host
+                    .device_manager()
+                    .get(source.clone())
+                    .map_err(|_| {
+                        ChannelError::new(
+                            mist_sdk::ChannelErrorCode::Rejected,
+                            "media snapshot source is not paired",
+                        )
+                    })?
+                    .device;
                 let mut players = Vec::with_capacity(snapshot.players.len());
                 for player in &snapshot.players {
                     if player.player_id.is_empty()
@@ -803,7 +957,15 @@ impl ChannelHandler for MediaHandler {
                     {
                         continue;
                     }
-                    let player = remote_player(&source, &device, player);
+                    let artwork = match player
+                        .metadata
+                        .as_ref()
+                        .and_then(|metadata| metadata.artwork.as_ref())
+                    {
+                        Some(artwork) => self.download_artwork(&source, artwork).await,
+                        None => None,
+                    };
+                    let player = remote_player(&source, &device, player, artwork);
                     players.push(player);
                 }
                 self.shared.set_remote(&source, &device, &players);

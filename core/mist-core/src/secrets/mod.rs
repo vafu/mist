@@ -43,7 +43,8 @@ impl SecretStore for FallbackSecretStore {
                 }
                 Ok(value)
             }
-            Err(_) => self.fallback.get(key),
+            Err(SecretStoreError::Unavailable { .. }) => self.fallback.get(key),
+            Err(error) => Err(error),
         }
     }
 
@@ -53,14 +54,20 @@ impl SecretStore for FallbackSecretStore {
                 let _ = self.fallback.delete(key);
                 Ok(())
             }
-            Err(_) => self.fallback.set(key, value),
+            Err(SecretStoreError::Unavailable { .. }) => self.fallback.set(key, value),
+            Err(error) => Err(error),
         }
     }
 
     fn delete(&self, key: String) -> Result<(), SecretStoreError> {
-        let primary = self.primary.delete(key.clone());
-        let fallback = self.fallback.delete(key);
-        primary.or(fallback)
+        match self.primary.delete(key.clone()) {
+            Ok(()) => {
+                let _ = self.fallback.delete(key);
+                Ok(())
+            }
+            Err(SecretStoreError::Unavailable { .. }) => self.fallback.delete(key),
+            Err(error) => Err(error),
+        }
     }
 }
 

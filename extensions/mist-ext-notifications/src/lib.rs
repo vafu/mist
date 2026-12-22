@@ -8,12 +8,9 @@
 use std::collections::{HashMap, HashSet};
 use std::fmt::Debug;
 use std::path::PathBuf;
-use std::str::FromStr;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use async_trait::async_trait;
-use iroh_blobs::Hash;
-use iroh_blobs::ticket::BlobTicket;
 use mist_ext_blobs::{BlobService, LeasedBlob};
 use mist_sdk::{ChannelError, ChannelHandler, DeviceInfo, Extension, Host};
 use prost::Message;
@@ -116,31 +113,29 @@ pub enum NotificationError {
         notification_id: String,
         action_id: String,
     },
+    #[error("notification executor failed: {reason}")]
+    Executor { reason: String },
 }
 
 /// Event-driven stream of remote notifications.
-#[cfg_attr(feature = "ffi", uniffi::export)]
 #[async_trait]
 pub trait NotificationEventStream: Send + Sync + Debug {
     async fn next(&self) -> Result<ReceivedNotification, NotificationError>;
 }
 
 /// Event-driven stream of actions activated on notifications this device sent.
-#[cfg_attr(feature = "ffi", uniffi::export)]
 #[async_trait]
 pub trait NotificationActivationStream: Send + Sync + Debug {
     async fn next(&self) -> Result<ActivatedNotificationAction, NotificationError>;
 }
 
 /// Event-driven stream of notifications this device sent that peers consumed.
-#[cfg_attr(feature = "ffi", uniffi::export)]
 #[async_trait]
 pub trait NotificationConsumedStream: Send + Sync + Debug {
     async fn next(&self) -> Result<ConsumedNotification, NotificationError>;
 }
 
 /// Sends notifications and creates reactive receive streams.
-#[cfg_attr(feature = "ffi", uniffi::export)]
 #[async_trait]
 pub trait NotificationChannel: Send + Sync + Debug {
     async fn push(
@@ -178,6 +173,7 @@ const MAX_NOTIFICATION_ACTION_ID: usize = 128;
 const MAX_NOTIFICATION_ACTION_LABEL: usize = 128;
 const MAX_NOTIFICATION_ICON_BYTES: u64 = 512 * 1024;
 const MAX_NOTIFICATION_IMAGE_BYTES: u64 = 8 * 1024 * 1024;
+const MAX_ACTIVE_LEASES: usize = 64;
 
 /// Extension implementation attached to a Mist runtime.
 #[derive(Debug)]
@@ -224,6 +220,16 @@ impl Extension for NotificationsExtension {
             shared: Arc::clone(&self.shared),
         });
         host.attach_channel(CHANNEL.to_owned(), handler)
+    }
+
+    async fn shutdown(&self) -> Result<(), mist_sdk::HostError> {
+        self.shared.release_all_leases();
+        *self
+            .shared
+            .tracking
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Tracking::default();
+        Ok(())
     }
 }
 
@@ -274,10 +280,24 @@ impl Shared {
     }
 
     fn keep_lease(&self, lease: LeasedBlob) {
-        self.leases
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .push(lease);
+        let mut leases = self.leases.lock().unwrap_or_else(PoisonError::into_inner);
+        while leases.len() >= MAX_ACTIVE_LEASES {
+            if let Some(oldest) = leases.first().cloned() {
+                leases.remove(0);
+                self.blobs.release(oldest.lease_id);
+            } else {
+                break;
+            }
+        }
+        leases.push(lease);
+    }
+
+    fn release_all_leases(&self) {
+        let leases =
+            std::mem::take(&mut *self.leases.lock().unwrap_or_else(PoisonError::into_inner));
+        for lease in leases {
+            self.blobs.release(lease.lease_id);
+        }
     }
 
     fn resolve_targets(
@@ -322,25 +342,33 @@ impl Shared {
         );
     }
 
-    fn receive_activation(&self, source: &str, wire: wire::NotificationActionActivated) {
-        let Some(actions) = self
-            .tracking
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
+    fn receive_activation(
+        &self,
+        source: &str,
+        wire: wire::NotificationActionActivated,
+    ) -> Result<(), ChannelError> {
+        let tracking = self.tracking.lock().unwrap_or_else(PoisonError::into_inner);
+        let is_recipient = tracking
+            .notification_recipients
+            .get(&wire.notification_id)
+            .is_some_and(|recipients| recipients.iter().any(|r| r == source));
+        let has_action = tracking
             .sent_notifications
             .get(&wire.notification_id)
-            .cloned()
-        else {
-            return;
-        };
-        if !actions.contains(&wire.action_id) {
-            return;
+            .is_some_and(|actions| actions.contains(&wire.action_id));
+        if !is_recipient || !has_action {
+            return Err(ChannelError::new(
+                mist_sdk::ChannelErrorCode::Rejected,
+                "notification activation is not allowed for this source",
+            ));
         }
+        drop(tracking);
         let _ = self.activations.send(ActivatedNotificationAction {
             source_endpoint_id: source.to_owned(),
             notification_id: wire.notification_id,
             action_id: wire.action_id,
         });
+        Ok(())
     }
 
     fn receive_consumed(&self, source: &str, wire: wire::NotificationConsumed) {
@@ -422,8 +450,10 @@ impl NotificationsChannel {
             .map_err(|error| NotificationError::Transport {
                 reason: error.to_string(),
             })?;
-        let hash = Hash::from_str(&blob.hash).map_err(|error| NotificationError::Transport {
-            reason: error.to_string(),
+        let hash_bytes = self.shared.blobs.hash_raw(&blob.hash).map_err(|error| {
+            NotificationError::Transport {
+                reason: error.to_string(),
+            }
         })?;
         for target in targets {
             self.shared.blobs.authorize(target, &blob.hash);
@@ -431,7 +461,7 @@ impl NotificationsChannel {
         let wire_image = wire::NotificationImage {
             mime_type: image.mime_type.clone(),
             size,
-            sha256: hash.as_bytes().to_vec(),
+            sha256: hash_bytes,
             ticket: blob.ticket.clone(),
         };
         self.shared.keep_lease(blob);
@@ -687,17 +717,23 @@ impl ChannelHandler for NotificationsHandler {
             .ok_or_else(|| "empty notification frame".to_owned())?;
         match body {
             wire::notification_frame::Body::Notification(wire) => {
-                let decoded =
-                    decode_notification_with_images(wire).map_err(|error| error.clone())?;
                 let host = self.shared.host().map_err(|error| error.to_string())?;
+                let source_device = host
+                    .device_manager()
+                    .get(source.clone())
+                    .map_err(|_| {
+                        ChannelError::new(
+                            mist_sdk::ChannelErrorCode::Rejected,
+                            "notification source is not paired",
+                        )
+                    })?
+                    .device;
+                let decoded = decode_notification_with_images(wire, &self.shared.blobs)
+                    .map_err(|error| error.clone())?;
                 let notification = self
                     .download_images(&host, &source, decoded)
                     .await
                     .map_err(|error| error.clone())?;
-                let source_device = host
-                    .device_manager()
-                    .get(source.clone())
-                    .map_or_else(|_| fallback_device(&source), |device| device.device);
                 {
                     let mut tracking = self
                         .shared
@@ -718,7 +754,7 @@ impl ChannelHandler for NotificationsHandler {
                 });
             }
             wire::notification_frame::Body::ActionActivated(wire) => {
-                self.shared.receive_activation(&source, wire);
+                self.shared.receive_activation(&source, wire)?;
             }
             wire::notification_frame::Body::Consumed(wire) => {
                 self.shared.receive_consumed(&source, wire);
@@ -731,46 +767,66 @@ impl ChannelHandler for NotificationsHandler {
 impl NotificationsHandler {
     async fn download_images(
         &self,
-        _host: &Arc<dyn Host>,
+        host: &Arc<dyn Host>,
         source: &str,
         decoded: DecodedNotification,
     ) -> Result<Notification, String> {
         let DecodedNotification {
             mut notification,
-            mut images,
+            images,
         } = decoded;
-        let mut images = images.drain(..);
-        for slot in [&mut notification.app_icon, &mut notification.image] {
+        if host.device_manager().get(source.to_owned()).is_err() {
+            return Err("notification source is not paired".to_owned());
+        }
+        let mut images = images.into_iter();
+        for is_icon in [true, false] {
             let Some(metadata) = images.next() else {
                 break;
             };
-            let Some(image) = slot.as_mut() else {
+            let slot = if is_icon {
+                &mut notification.app_icon
+            } else {
+                &mut notification.image
+            };
+            if slot.is_none() {
+                continue;
+            }
+            if self
+                .shared
+                .blobs
+                .download(source, &metadata.hash)
+                .await
+                .is_err()
+            {
+                *slot = None;
+                continue;
+            }
+            let Ok(actual) = self.shared.blobs.blob_size(&metadata.hash).await else {
+                *slot = None;
                 continue;
             };
-            let hex = metadata.hash.to_hex();
-            if self.shared.blobs.download(source, &hex).await.is_ok()
-                && let Ok(path) = self
-                    .shared
-                    .blobs
-                    .export(
-                        &hex,
-                        self.shared.download_directory.clone(),
-                        &format!("{hex}.blob"),
-                    )
-                    .await
-            {
+            if actual != metadata.size || actual > metadata.limit {
+                *slot = None;
+                continue;
+            }
+            let Ok(path) = self
+                .shared
+                .blobs
+                .export(
+                    &metadata.hash,
+                    self.shared.download_directory.clone(),
+                    &format!("{}.blob", metadata.hash),
+                )
+                .await
+            else {
+                *slot = None;
+                continue;
+            };
+            if let Some(image) = slot.as_mut() {
                 image.path = path.to_string_lossy().into_owned();
             }
         }
         Ok(notification)
-    }
-}
-
-fn fallback_device(endpoint: &str) -> DeviceInfo {
-    DeviceInfo {
-        display_name: endpoint.to_owned(),
-        device_class: mist_sdk::DeviceClass::Other,
-        platform: mist_sdk::Platform::Other,
     }
 }
 
@@ -846,12 +902,15 @@ struct DecodedNotification {
 }
 
 struct DecodedImage {
-    hash: Hash,
+    hash: String,
+    size: u64,
+    limit: u64,
 }
 
 fn decode_notification_image(
     image: &wire::NotificationImage,
     limit: u64,
+    blobs: &Arc<dyn BlobService>,
 ) -> Result<DecodedImage, String> {
     validate_mime_type(&image.mime_type)?;
     if image.size == 0 {
@@ -860,30 +919,39 @@ fn decode_notification_image(
     if image.size > limit {
         return Err("notification image is too large".to_owned());
     }
-    let ticket = BlobTicket::from_str(&image.ticket)
+    let ticket = blobs
+        .inspect_ticket(&image.ticket)
         .map_err(|_| "notification image ticket is invalid".to_owned())?;
-    if ticket.recursive() || ticket.hash().as_bytes() != image.sha256.as_slice() {
+    let hash_bytes = blobs
+        .hash_raw(&ticket.hash)
+        .map_err(|_| "notification image ticket is invalid".to_owned())?;
+    if ticket.recursive || hash_bytes != image.sha256 {
         return Err("notification image ticket is invalid".to_owned());
     }
     Ok(DecodedImage {
-        hash: ticket.hash(),
+        hash: ticket.hash,
+        size: image.size,
+        limit,
     })
 }
 
 fn decode_notification_with_images(
     notification: wire::Notification,
+    blobs: &Arc<dyn BlobService>,
 ) -> Result<DecodedNotification, String> {
     let mut images = Vec::new();
     if let Some(icon) = notification.app_icon.as_ref() {
         images.push(decode_notification_image(
             icon,
             MAX_NOTIFICATION_ICON_BYTES,
+            blobs,
         )?);
     }
     if let Some(image) = notification.image.as_ref() {
         images.push(decode_notification_image(
             image,
             MAX_NOTIFICATION_IMAGE_BYTES,
+            blobs,
         )?);
     }
     Ok(DecodedNotification {
@@ -929,6 +997,115 @@ fn decode_notification(notification: wire::Notification) -> Result<Notification,
     };
     validate_notification(&result)?;
     Ok(result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use mist_ext_blobs::{BlobError, BlobService, BlobTicketInfo, LeasedBlob, ReplicaNode};
+
+    #[derive(Debug)]
+    struct DummyBlobs;
+
+    #[async_trait]
+    impl BlobService for DummyBlobs {
+        async fn import_file(&self, _path: PathBuf) -> Result<LeasedBlob, BlobError> {
+            Err(BlobError::NotAttached)
+        }
+
+        async fn download(&self, _provider: &str, _hash: &str) -> Result<(), BlobError> {
+            Err(BlobError::NotAttached)
+        }
+
+        async fn export(
+            &self,
+            _hash: &str,
+            _directory: PathBuf,
+            _file_name: &str,
+        ) -> Result<PathBuf, BlobError> {
+            Err(BlobError::NotAttached)
+        }
+
+        async fn export_unique(
+            &self,
+            _hash: &str,
+            _directory: PathBuf,
+            _file_name: &str,
+        ) -> Result<PathBuf, BlobError> {
+            Err(BlobError::NotAttached)
+        }
+
+        fn inspect_ticket(&self, _ticket: &str) -> Result<BlobTicketInfo, BlobError> {
+            Err(BlobError::NotAttached)
+        }
+
+        fn hash_raw(&self, _hash: &str) -> Result<Vec<u8>, BlobError> {
+            Err(BlobError::NotAttached)
+        }
+
+        async fn blob_size(&self, _hash: &str) -> Result<u64, BlobError> {
+            Err(BlobError::NotAttached)
+        }
+
+        fn authorize(&self, _endpoint_id: &str, _hash: &str) {}
+
+        fn release(&self, _lease_id: u64) {}
+
+        fn ticket(&self, _hash: &str) -> Result<String, BlobError> {
+            Err(BlobError::NotAttached)
+        }
+
+        async fn open_replica_node(
+            &self,
+            _endpoint: iroh::Endpoint,
+            _docs_directory: Option<PathBuf>,
+        ) -> Result<Arc<dyn ReplicaNode>, BlobError> {
+            Err(BlobError::NotAttached)
+        }
+
+        async fn shutdown(&self) -> Result<(), BlobError> {
+            Ok(())
+        }
+    }
+
+    fn notification(actions: Vec<NotificationAction>) -> Notification {
+        Notification {
+            id: "n1".to_owned(),
+            application: "App".to_owned(),
+            title: "Title".to_owned(),
+            body: "Body".to_owned(),
+            timestamp_ms: 0,
+            silent: false,
+            kind: NotificationKind::Message,
+            app_icon: None,
+            image: None,
+            actions,
+        }
+    }
+
+    #[test]
+    fn activation_requires_sender_to_be_a_recipient() {
+        let shared = Shared::new(Arc::new(DummyBlobs), PathBuf::from("/tmp"));
+        shared.remember_sent(&notification(vec![NotificationAction {
+            id: "a1".to_owned(),
+            label: "Open".to_owned(),
+        }]));
+        shared
+            .tracking
+            .lock()
+            .unwrap()
+            .notification_recipients
+            .insert("n1".to_owned(), vec!["peer-a".to_owned()]);
+        let activation = wire::NotificationActionActivated {
+            notification_id: "n1".to_owned(),
+            action_id: "a1".to_owned(),
+        };
+        let rejected = shared
+            .receive_activation("peer-b", activation.clone())
+            .unwrap_err();
+        assert_eq!(rejected.code, mist_sdk::ChannelErrorCode::Rejected);
+        shared.receive_activation("peer-a", activation).unwrap();
+    }
 }
 
 #[cfg(feature = "ffi")]

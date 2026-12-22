@@ -6,6 +6,8 @@ use iroh::endpoint::presets;
 use iroh::endpoint::transports::CustomTransport;
 use iroh::{Endpoint, RelayMode, SecretKey};
 
+use tokio::runtime::Handle;
+
 use super::address_publisher::{LocalAddressPublisher, PublishedAddresses};
 use super::{MistError, MistRuntime};
 use crate::MIST_ALPN;
@@ -29,6 +31,7 @@ pub struct MistBuilder {
     local_addresses: tokio::sync::watch::Receiver<Option<PublishedAddresses>>,
     secrets: Option<Arc<dyn SecretStore>>,
     platform_secrets: Option<String>,
+    executor: Option<Handle>,
 }
 
 impl MistBuilder {
@@ -48,6 +51,7 @@ impl MistBuilder {
             local_addresses,
             secrets: None,
             platform_secrets: None,
+            executor: None,
         }
     }
 
@@ -70,6 +74,11 @@ impl MistBuilder {
     pub(crate) fn secrets(mut self, secrets: Arc<dyn SecretStore>) -> Self {
         self.secrets = Some(secrets);
         self.platform_secrets = None;
+        self
+    }
+
+    pub(crate) fn executor(mut self, handle: Handle) -> Self {
+        self.executor = Some(handle);
         self
     }
 
@@ -111,6 +120,22 @@ impl MistBuilder {
     /// Returns [`MistError::Bind`] when Iroh cannot bind the configured
     /// endpoint.
     pub async fn bind(self) -> Result<Arc<MistRuntime>, MistError> {
+        let executor = match (self.executor.clone(), Handle::try_current()) {
+            (Some(handle), _) => {
+                if Handle::try_current().is_err() {
+                    return Err(MistError::Executor {
+                        reason: "binding requires an active Tokio runtime context".to_owned(),
+                    });
+                }
+                handle
+            }
+            (None, Ok(handle)) => handle,
+            (None, Err(error)) => {
+                return Err(MistError::Executor {
+                    reason: format!("binding requires a Tokio runtime context: {error}"),
+                });
+            }
+        };
         let fallback: Arc<dyn SecretStore> =
             Arc::new(SqliteSecretStore::new(Arc::clone(&self.store)));
         let secrets = if let Some(secrets) = self.secrets {
@@ -134,6 +159,7 @@ impl MistBuilder {
             self.store,
             self.local_addresses,
             secrets,
+            executor,
         )
         .map_err(MistError::from)
     }
@@ -150,7 +176,7 @@ fn load_or_generate_identity(
         let bytes: [u8; 32] =
             bytes
                 .try_into()
-                .map_err(|bytes: Vec<u8>| SecretStoreError::Failed {
+                .map_err(|bytes: Vec<u8>| SecretStoreError::Corrupt {
                     reason: format!(
                         "stored device identity has {} bytes, expected 32",
                         bytes.len()
@@ -164,6 +190,11 @@ fn load_or_generate_identity(
         secrets.set(DEVICE_IDENTITY_KEY.to_owned(), identity.to_vec())?;
         let _ = store.delete_identity();
         return Ok(SecretKey::from_bytes(&identity));
+    }
+    if !store.load_devices()?.is_empty() {
+        return Err(MistError::Secret(SecretStoreError::Failed {
+            reason: "device identity is missing while state contains trusted devices".to_owned(),
+        }));
     }
     let identity = SecretKey::generate().to_bytes();
     secrets.set(DEVICE_IDENTITY_KEY.to_owned(), identity.to_vec())?;

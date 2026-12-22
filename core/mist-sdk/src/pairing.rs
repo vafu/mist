@@ -49,7 +49,6 @@ pub enum PairingError {
 }
 
 /// Creates and accepts authenticated Mist invitations.
-#[cfg_attr(feature = "ffi", uniffi::export)]
 #[async_trait]
 pub trait Pairing: Send + Sync + Debug {
     /// Creates a new opaque, single-use invitation.

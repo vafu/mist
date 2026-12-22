@@ -9,12 +9,9 @@
 use std::collections::VecDeque;
 use std::fmt::Debug;
 use std::path::PathBuf;
-use std::str::FromStr;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use async_trait::async_trait;
-use iroh_blobs::Hash;
-use iroh_blobs::ticket::BlobTicket;
 use mist_ext_blobs::{BlobService, LeasedBlob};
 use mist_sdk::{ChannelError, ChannelHandler, DeviceInfo, Extension, Host};
 use prost::Message;
@@ -68,19 +65,19 @@ pub enum ClipboardError {
     Transport { reason: String },
     #[error("the Mist clipboard stream is closed")]
     Closed,
+    #[error("clipboard executor failed: {reason}")]
+    Executor { reason: String },
     #[error("clipboard subscriber missed {count} events")]
     Lagged { count: u64 },
 }
 
 /// Event-driven stream of clipboard content from peers.
-#[cfg_attr(feature = "ffi", uniffi::export)]
 #[async_trait]
 pub trait ClipboardEventStream: Send + Sync + Debug {
     async fn next(&self) -> Result<ReceivedClipboard, ClipboardError>;
 }
 
 /// Sends and receives clipboard content.
-#[cfg_attr(feature = "ffi", uniffi::export)]
 #[async_trait]
 pub trait Clipboard: Send + Sync + Debug {
     async fn push(
@@ -97,6 +94,7 @@ const MAX_CLIPBOARD_TEXT_BYTES: usize = 48 * 1024;
 const MAX_CLIPBOARD_MIME_LENGTH: usize = 255;
 const MAX_CLIPBOARD_BLOB_BYTES: u64 = 32 * 1024 * 1024;
 const MAX_RECENT_ECHOES: usize = 128;
+const MAX_ACTIVE_LEASES: usize = 64;
 
 /// Extension implementation attached to a Mist runtime.
 #[derive(Debug)]
@@ -143,6 +141,11 @@ impl Extension for ClipboardExtension {
         });
         host.attach_channel(CHANNEL.to_owned(), handler)
     }
+
+    async fn shutdown(&self) -> Result<(), mist_sdk::HostError> {
+        self.shared.release_all_leases();
+        Ok(())
+    }
 }
 
 #[derive(Debug)]
@@ -179,10 +182,24 @@ impl Shared {
     }
 
     fn keep_lease(&self, blob: LeasedBlob) {
-        self.leases
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .push(blob);
+        let mut leases = self.leases.lock().unwrap_or_else(PoisonError::into_inner);
+        while leases.len() >= MAX_ACTIVE_LEASES {
+            if let Some(oldest) = leases.first().cloned() {
+                leases.remove(0);
+                self.blobs.release(oldest.lease_id);
+            } else {
+                break;
+            }
+        }
+        leases.push(blob);
+    }
+
+    fn release_all_leases(&self) {
+        let leases =
+            std::mem::take(&mut *self.leases.lock().unwrap_or_else(PoisonError::into_inner));
+        for lease in leases {
+            self.blobs.release(lease.lease_id);
+        }
     }
 
     fn remember_received(&self, fingerprint: [u8; 32]) {
@@ -295,7 +312,7 @@ fn encode_clipboard_text(
 fn encode_clipboard_blob(
     mime_type: &str,
     size: u64,
-    hash: Hash,
+    hash_bytes: &[u8],
     ticket: &str,
 ) -> Result<wire::ClipboardItem, ClipboardError> {
     validate_mime_type(mime_type)?;
@@ -303,7 +320,7 @@ fn encode_clipboard_blob(
         mime_type: mime_type.to_owned(),
         payload: Some(wire::clipboard_item::Payload::Blob(wire::ClipboardBlob {
             size,
-            sha256: hash.as_bytes().to_vec(),
+            sha256: hash_bytes.to_vec(),
             ticket: ticket.to_owned(),
         })),
     })
@@ -346,12 +363,19 @@ impl Clipboard for ClipboardService {
                     .map_err(|error| ClipboardError::Unreadable {
                         reason: error.to_string(),
                     })?;
-                let hash =
-                    Hash::from_str(&blob.hash).map_err(|error| ClipboardError::Unreadable {
+                let hash_bytes = self.shared.blobs.hash_raw(&blob.hash).map_err(|error| {
+                    ClipboardError::Unreadable {
                         reason: error.to_string(),
+                    }
+                })?;
+                let fingerprint: [u8; 32] =
+                    hash_bytes.clone().try_into().map_err(|bytes: Vec<u8>| {
+                        ClipboardError::Unreadable {
+                            reason: format!("blob hash has {} bytes, expected 32", bytes.len()),
+                        }
                     })?;
-                let item = encode_clipboard_blob(mime_type, size, hash, &blob.ticket)?;
-                (item, *hash.as_bytes(), Some(blob))
+                let item = encode_clipboard_blob(mime_type, size, &hash_bytes, &blob.ticket)?;
+                (item, fingerprint, Some(blob))
             }
         };
         if self.shared.suppress_echo(fingerprint) {
@@ -413,14 +437,16 @@ impl ChannelHandler for ClipboardHandler {
         let item =
             wire::ClipboardItem::decode(payload.as_slice()).map_err(|error| error.to_string())?;
         let host = self.shared.host().map_err(|error| error.to_string())?;
-        let source_device = host.device_manager().get(source.clone()).map_or_else(
-            |_| DeviceInfo {
-                display_name: source.clone(),
-                device_class: mist_sdk::DeviceClass::Other,
-                platform: mist_sdk::Platform::Other,
-            },
-            |device| device.device,
-        );
+        let source_device = host
+            .device_manager()
+            .get(source.clone())
+            .map_err(|_| {
+                ChannelError::new(
+                    mist_sdk::ChannelErrorCode::Rejected,
+                    "unpaired clipboard source",
+                )
+            })?
+            .device;
         validate_mime_type(&item.mime_type).map_err(|error| error.to_string())?;
         let (content, content_id) = match item.payload {
             Some(wire::clipboard_item::Payload::Text(text)) => {
@@ -434,34 +460,67 @@ impl ChannelHandler for ClipboardHandler {
                 (ClipboardContent::Text { text: text.text }, fingerprint)
             }
             Some(wire::clipboard_item::Payload::Blob(blob)) => {
-                let ticket = BlobTicket::from_str(&blob.ticket)
-                    .map_err(|_| "invalid clipboard blob ticket".to_owned())?;
-                if ticket.recursive() || ticket.hash().as_bytes() != blob.sha256.as_slice() {
+                if blob.size == 0 || blob.size > MAX_CLIPBOARD_BLOB_BYTES {
+                    return Err(ChannelError::new(
+                        mist_sdk::ChannelErrorCode::InvalidRequest,
+                        "clipboard blob size is out of bounds",
+                    ));
+                }
+                let ticket = self
+                    .shared
+                    .blobs
+                    .inspect_ticket(&blob.ticket)
+                    .map_err(|error| error.to_string())?;
+                if ticket.recursive || ticket.provider_id != source {
                     return Err("invalid clipboard blob ticket".to_owned().into());
                 }
-                let hash = ticket.hash();
-                let hex = hash.to_hex();
+                let hash_bytes = self
+                    .shared
+                    .blobs
+                    .hash_raw(&ticket.hash)
+                    .map_err(|error| error.to_string())?;
+                if hash_bytes != blob.sha256 {
+                    return Err("invalid clipboard blob ticket".to_owned().into());
+                }
                 self.shared
                     .blobs
-                    .download(&source, &hex)
+                    .download(&source, &ticket.hash)
                     .await
                     .map_err(|error| error.to_string())?;
+                let actual = self
+                    .shared
+                    .blobs
+                    .blob_size(&ticket.hash)
+                    .await
+                    .map_err(|error| error.to_string())?;
+                if actual != blob.size || actual > MAX_CLIPBOARD_BLOB_BYTES {
+                    return Err(ChannelError::new(
+                        mist_sdk::ChannelErrorCode::InvalidRequest,
+                        "clipboard blob size mismatch",
+                    ));
+                }
                 let path = self
                     .shared
                     .blobs
                     .export(
-                        &hex,
+                        &ticket.hash,
                         self.shared.download_directory.clone(),
-                        &format!("{}.blob", hash.to_hex()),
+                        &format!("{}.blob", ticket.hash),
                     )
                     .await
                     .map_err(|error| error.to_string())?;
+                let content_id: [u8; 32] = hash_bytes.try_into().map_err(|_| {
+                    ChannelError::new(
+                        mist_sdk::ChannelErrorCode::Internal,
+                        "clipboard hash length mismatch",
+                    )
+                })?;
                 (
                     ClipboardContent::Blob {
                         mime_type: item.mime_type,
                         path: path.to_string_lossy().into_owned(),
                     },
-                    *hash.as_bytes(),
+                    content_id,
                 )
             }
             None => return Err("empty clipboard payload".to_owned().into()),

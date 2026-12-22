@@ -17,14 +17,18 @@ pub enum HostError {
     UnknownDevice { endpoint_id: String },
     #[error("no device is selected")]
     NoSelectedDevices,
-    #[error("device {endpoint_id} is disconnected")]
-    Disconnected { endpoint_id: String },
     #[error("transport failed: {reason}")]
     Transport { reason: String },
     #[error("the Mist runtime is closed")]
     Closed,
     #[error("extension {name} is already attached")]
     AlreadyAttached { name: String },
+    #[error("invalid extension descriptor {name}: {reason}")]
+    InvalidDescriptor { name: String, reason: String },
+    #[error("unknown channel {channel}")]
+    UnknownChannel { channel: String },
+    #[error("{operation} timed out after {timeout_ms} ms")]
+    Timeout { operation: String, timeout_ms: u64 },
     #[error("channel {channel} request failed ({code:?}): {message}")]
     RemoteError {
         channel: String,
@@ -136,6 +140,13 @@ pub trait SecretHost: Send + Sync + Debug {
     ///
     /// Returns an error when secret storage cannot be written.
     fn secret_set(&self, key: String, value: Vec<u8>) -> Result<(), HostError>;
+
+    /// Deletes secret `key`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when secret storage cannot be written.
+    fn secret_delete(&self, key: String) -> Result<(), HostError>;
 }
 
 /// Task-spawning capability backed by the runtime's executor.

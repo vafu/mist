@@ -10,17 +10,22 @@ use mist_sdk::{
 };
 use tokio::sync::{Mutex, broadcast};
 
-use crate::runtime::Session;
+use crate::runtime::{Lifecycle, Session};
 
 #[derive(Debug)]
 pub(crate) struct RuntimeDeviceEventStream {
     receiver: Arc<Mutex<broadcast::Receiver<DeviceEvent>>>,
+    lifecycle: Arc<Lifecycle>,
 }
 
 impl RuntimeDeviceEventStream {
-    pub(crate) fn new(receiver: broadcast::Receiver<DeviceEvent>) -> Arc<Self> {
+    pub(crate) fn new(
+        receiver: broadcast::Receiver<DeviceEvent>,
+        lifecycle: Arc<Lifecycle>,
+    ) -> Arc<Self> {
         Arc::new(Self {
             receiver: Arc::new(Mutex::new(receiver)),
+            lifecycle,
         })
     }
 }
@@ -28,15 +33,17 @@ impl RuntimeDeviceEventStream {
 #[async_trait]
 impl DeviceEventStream for RuntimeDeviceEventStream {
     async fn next(&self) -> Result<DeviceEvent, DeviceEventError> {
-        self.receiver
-            .lock()
-            .await
-            .recv()
-            .await
-            .map_err(|error| match error {
+        if !self.lifecycle.is_running() {
+            return Err(DeviceEventError::Closed);
+        }
+        let mut receiver = self.receiver.lock().await;
+        tokio::select! {
+            () = self.lifecycle.closed() => Err(DeviceEventError::Closed),
+            event = receiver.recv() => event.map_err(|error| match error {
                 broadcast::error::RecvError::Closed => DeviceEventError::Closed,
                 broadcast::error::RecvError::Lagged(count) => DeviceEventError::Lagged { count },
-            })
+            }),
+        }
     }
 }
 
@@ -71,15 +78,24 @@ impl DeviceManager for RuntimeDeviceManager {
     }
 
     fn subscribe(&self) -> Arc<dyn DeviceEventStream> {
-        RuntimeDeviceEventStream::new(self.session.subscribe_devices())
+        RuntimeDeviceEventStream::new(
+            self.session.subscribe_devices(),
+            Arc::clone(self.session.lifecycle()),
+        )
     }
 
     fn select(&self, endpoint_id: String, selected: bool) -> Result<(), DeviceError> {
+        if !self.session.lifecycle().is_running() {
+            return Err(DeviceError::Closed);
+        }
         self.session
             .select_device(Self::endpoint_id(&endpoint_id)?, selected)
     }
 
     async fn connect(&self, endpoint_id: String) -> Result<(), DeviceError> {
+        if !self.session.lifecycle().is_running() {
+            return Err(DeviceError::Closed);
+        }
         let endpoint_id = Self::endpoint_id(&endpoint_id)?;
         let session = Arc::clone(&self.session);
         let executor = session.executor().clone();
@@ -92,11 +108,17 @@ impl DeviceManager for RuntimeDeviceManager {
     }
 
     fn disconnect(&self, endpoint_id: String) -> Result<(), DeviceError> {
+        if !self.session.lifecycle().is_running() {
+            return Err(DeviceError::Closed);
+        }
         self.session
             .disconnect_device(Self::endpoint_id(&endpoint_id)?)
     }
 
     fn forget(&self, endpoint_id: String) -> Result<(), DeviceError> {
+        if !self.session.lifecycle().is_running() {
+            return Err(DeviceError::Closed);
+        }
         self.session.forget_device(Self::endpoint_id(&endpoint_id)?)
     }
 }

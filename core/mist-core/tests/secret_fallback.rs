@@ -42,19 +42,19 @@ struct FailingSecretStore;
 
 impl SecretStore for FailingSecretStore {
     fn get(&self, _key: String) -> Result<Option<Vec<u8>>, SecretStoreError> {
-        Err(SecretStoreError::Failed {
+        Err(SecretStoreError::Unavailable {
             reason: "keystore unavailable".to_owned(),
         })
     }
 
     fn set(&self, _key: String, _value: Vec<u8>) -> Result<(), SecretStoreError> {
-        Err(SecretStoreError::Failed {
+        Err(SecretStoreError::Unavailable {
             reason: "keystore unavailable".to_owned(),
         })
     }
 
     fn delete(&self, _key: String) -> Result<(), SecretStoreError> {
-        Err(SecretStoreError::Failed {
+        Err(SecretStoreError::Unavailable {
             reason: "keystore unavailable".to_owned(),
         })
     }
@@ -164,4 +164,127 @@ async fn existing_sqlite_secrets_migrate_to_primary_and_are_deleted() {
             .is_none()
     );
     third.shutdown().await.unwrap();
+}
+
+#[derive(Debug)]
+struct CorruptSecretStore;
+
+impl SecretStore for CorruptSecretStore {
+    fn get(&self, _key: String) -> Result<Option<Vec<u8>>, SecretStoreError> {
+        Err(SecretStoreError::Corrupt {
+            reason: "keystore key permanently invalidated".to_owned(),
+        })
+    }
+
+    fn set(&self, _key: String, _value: Vec<u8>) -> Result<(), SecretStoreError> {
+        Err(SecretStoreError::Corrupt {
+            reason: "keystore key permanently invalidated".to_owned(),
+        })
+    }
+
+    fn delete(&self, _key: String) -> Result<(), SecretStoreError> {
+        Err(SecretStoreError::Corrupt {
+            reason: "keystore key permanently invalidated".to_owned(),
+        })
+    }
+}
+
+#[tokio::test]
+async fn unavailable_primary_reuses_existing_sqlite_identity() {
+    let dir = TempDir::new().unwrap();
+    let first = MistFactory::new(config(&dir), device("android"))
+        .unwrap()
+        .local_only()
+        .create()
+        .await
+        .unwrap();
+    let original = first.endpoint_id();
+    first.shutdown().await.unwrap();
+
+    let second = MistFactory::new(config(&dir), device("android"))
+        .unwrap()
+        .local_only()
+        .secrets_with_fallback(Arc::new(FailingSecretStore))
+        .create()
+        .await
+        .unwrap();
+    assert_eq!(second.endpoint_id(), original);
+    second.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn corrupt_primary_fails_startup_without_rotating_identity() {
+    let dir = TempDir::new().unwrap();
+    let first = MistFactory::new(config(&dir), device("android"))
+        .unwrap()
+        .local_only()
+        .create()
+        .await
+        .unwrap();
+    let original = first.endpoint_id();
+    first.shutdown().await.unwrap();
+
+    let error = MistFactory::new(config(&dir), device("android"))
+        .unwrap()
+        .local_only()
+        .secrets_with_fallback(Arc::new(CorruptSecretStore))
+        .create()
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(error, mist_sdk::StartupError::Secret { .. }),
+        "unexpected error: {error:?}"
+    );
+
+    let third = MistFactory::new(config(&dir), device("android"))
+        .unwrap()
+        .local_only()
+        .create()
+        .await
+        .unwrap();
+    assert_eq!(third.endpoint_id(), original);
+    third.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn missing_identity_with_trusted_devices_is_rejected() {
+    let dir_a = TempDir::new().unwrap();
+    let dir_b = TempDir::new().unwrap();
+    let a = MistFactory::new(config(&dir_a), device("a"))
+        .unwrap()
+        .local_only()
+        .create()
+        .await
+        .unwrap();
+    let b = MistFactory::new(config(&dir_b), device("b"))
+        .unwrap()
+        .local_only()
+        .create()
+        .await
+        .unwrap();
+    let offer = a.pairing().initiate().unwrap();
+    let waiting = {
+        let pairing = a.pairing();
+        tokio::spawn(async move { pairing.wait_for_peer().await })
+    };
+    b.pairing().accept(offer).await.unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(5), waiting)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    a.shutdown().await.unwrap();
+    b.shutdown().await.unwrap();
+
+    let error = MistFactory::new(config(&dir_a), device("a"))
+        .unwrap()
+        .local_only()
+        .secrets(Arc::new(MemorySecretStore::default()))
+        .create()
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(error, mist_sdk::StartupError::Secret { .. }),
+        "unexpected error: {error:?}"
+    );
 }

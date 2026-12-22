@@ -18,7 +18,8 @@ mod protocol;
 
 pub use channel::{
     CHANNEL_ALPN_PREFIX, CHANNEL_ENVELOPE_VERSION, ChannelError, ChannelErrorCode, ChannelHandler,
-    ChannelResponse, channel_alpn, decode_channel_response, encode_channel_response,
+    ChannelResponse, MAX_CHANNEL_ERROR_MESSAGE_BYTES, MAX_CHANNEL_FRAME_SIZE, SESSION_ALPN,
+    channel_alpn, decode_channel_response, encode_channel_response, validate_channel_name,
 };
 pub use config::{AppConfig, SecretStore, SecretStoreError};
 pub use device::{
@@ -26,7 +27,10 @@ pub use device::{
     DeviceEventStream, DeviceInfo, DeviceManager, DeviceStatus, ManagedDevice, Platform,
 };
 pub use error::{ShutdownError, StartupError};
-pub use extension::{Extension, ExtensionDescriptor};
+pub use extension::{
+    Extension, ExtensionDescriptor, ExtensionDescriptorError, validate_descriptor,
+    validate_descriptors,
+};
 pub use host::{ChannelHost, ExecutorHost, Host, HostError, KvHost, SecretHost};
 pub use pairing::{PairedPeer, Pairing, PairingError, PairingOffer};
 #[cfg(feature = "iroh")]

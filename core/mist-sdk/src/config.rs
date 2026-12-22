@@ -20,7 +20,13 @@ pub struct AppConfig {
 #[cfg_attr(feature = "ffi", derive(uniffi::Error))]
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum SecretStoreError {
-    /// The underlying secret store failed.
+    /// The primary store is temporarily unavailable; a fallback may be used.
+    #[error("secret store unavailable: {reason}")]
+    Unavailable { reason: String },
+    /// Existing secret data is malformed or cannot be decrypted.
+    #[error("stored secret is corrupt: {reason}")]
+    Corrupt { reason: String },
+    /// The underlying secret store failed for another reason.
     #[error("secret store failed: {reason}")]
     Failed { reason: String },
 }

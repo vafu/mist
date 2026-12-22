@@ -19,7 +19,7 @@ impl SqliteSecretStore {
 }
 
 fn storage_error(error: &crate::storage::StoreError) -> SecretStoreError {
-    SecretStoreError::Failed {
+    SecretStoreError::Unavailable {
         reason: error.to_string(),
     }
 }

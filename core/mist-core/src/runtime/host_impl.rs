@@ -4,6 +4,7 @@ use std::future::Future;
 use std::pin::Pin;
 use std::str::FromStr;
 use std::sync::Arc;
+use std::time::Duration;
 
 use async_trait::async_trait;
 use iroh::EndpointId;
@@ -15,6 +16,9 @@ use mist_sdk::{
 use crate::protocol::{read_channel_frame, write_channel_frame};
 use crate::runtime::Session;
 use crate::runtime::outbox::Outbound;
+
+const CHANNEL_REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
+const CHANNEL_REQUEST_TIMEOUT_MS: u64 = 30_000;
 
 #[derive(Debug)]
 pub(crate) struct RuntimeHost {
@@ -49,6 +53,152 @@ impl RuntimeHost {
             });
         }
         Ok(endpoint_id)
+    }
+}
+
+/// Per-extension host wrapper that scopes registrations to the extension id.
+#[derive(Debug)]
+pub(crate) struct ExtensionHost {
+    inner: Arc<dyn Host>,
+    session: Arc<Session>,
+    owner: String,
+}
+
+impl ExtensionHost {
+    pub(crate) fn new(inner: Arc<dyn Host>, session: Arc<Session>, owner: String) -> Self {
+        Self {
+            inner,
+            session,
+            owner,
+        }
+    }
+}
+
+impl Host for ExtensionHost {
+    fn app_id(&self) -> String {
+        self.inner.app_id()
+    }
+
+    fn endpoint_id(&self) -> String {
+        self.inner.endpoint_id()
+    }
+
+    fn device_info(&self) -> DeviceInfo {
+        self.inner.device_info()
+    }
+
+    fn device_manager(&self) -> Arc<dyn DeviceManager> {
+        self.inner.device_manager()
+    }
+
+    fn iroh_transport(&self) -> Option<Arc<dyn IrohTransportHost>> {
+        let inner = self.inner.iroh_transport()?;
+        Some(Arc::new(ScopedTransport {
+            inner,
+            session: Arc::clone(&self.session),
+            owner: self.owner.clone(),
+        }))
+    }
+}
+
+#[async_trait]
+impl ChannelHost for ExtensionHost {
+    fn attach_channel(
+        &self,
+        name: String,
+        handler: Arc<dyn ChannelHandler>,
+    ) -> Result<(), HostError> {
+        self.session.attach_channel(&self.owner, &name, handler)
+    }
+
+    async fn send(
+        &self,
+        endpoint_id: String,
+        channel: String,
+        payload: Vec<u8>,
+        tag: Option<String>,
+    ) -> Result<(), HostError> {
+        self.inner.send(endpoint_id, channel, payload, tag).await
+    }
+
+    async fn request(
+        &self,
+        endpoint_id: String,
+        channel: String,
+        payload: Vec<u8>,
+    ) -> Result<Vec<u8>, HostError> {
+        self.inner.request(endpoint_id, channel, payload).await
+    }
+
+    fn cancel_pending(&self, endpoint_id: String, channel: String, tag: String) {
+        self.inner.cancel_pending(endpoint_id, channel, tag);
+    }
+}
+
+impl KvHost for ExtensionHost {
+    fn kv_get(&self, namespace: String, key: String) -> Result<Option<Vec<u8>>, HostError> {
+        self.inner.kv_get(namespace, key)
+    }
+
+    fn kv_set(&self, namespace: String, key: String, value: Vec<u8>) -> Result<(), HostError> {
+        self.inner.kv_set(namespace, key, value)
+    }
+
+    fn kv_delete(&self, namespace: String, key: String) -> Result<(), HostError> {
+        self.inner.kv_delete(namespace, key)
+    }
+
+    fn kv_list(
+        &self,
+        namespace: String,
+        prefix: String,
+    ) -> Result<Vec<(String, Vec<u8>)>, HostError> {
+        self.inner.kv_list(namespace, prefix)
+    }
+}
+
+impl SecretHost for ExtensionHost {
+    fn secret_get(&self, key: String) -> Result<Option<Vec<u8>>, HostError> {
+        self.inner.secret_get(key)
+    }
+
+    fn secret_set(&self, key: String, value: Vec<u8>) -> Result<(), HostError> {
+        self.inner.secret_set(key, value)
+    }
+
+    fn secret_delete(&self, key: String) -> Result<(), HostError> {
+        self.inner.secret_delete(key)
+    }
+}
+
+impl ExecutorHost for ExtensionHost {
+    fn spawn(&self, future: Pin<Box<dyn Future<Output = ()> + Send + 'static>>) {
+        self.inner.spawn(future);
+    }
+
+    fn spawn_blocking(&self, task: Box<dyn FnOnce() + Send + 'static>) {
+        self.inner.spawn_blocking(task);
+    }
+}
+
+#[derive(Debug)]
+struct ScopedTransport {
+    inner: Arc<dyn IrohTransportHost>,
+    session: Arc<Session>,
+    owner: String,
+}
+
+impl IrohTransportHost for ScopedTransport {
+    fn endpoint(&self) -> iroh::Endpoint {
+        self.inner.endpoint()
+    }
+
+    fn attach_protocol(
+        &self,
+        alpn: Vec<u8>,
+        handler: Arc<dyn ProtocolHandler>,
+    ) -> Result<(), HostError> {
+        self.session.attach_protocol(&self.owner, alpn, handler)
     }
 }
 
@@ -107,7 +257,8 @@ impl ChannelHost for RuntimeHost {
         name: String,
         handler: Arc<dyn ChannelHandler>,
     ) -> Result<(), HostError> {
-        self.session.attach_channel(&name, handler)
+        self.session.lifecycle().check_running()?;
+        self.session.attach_channel("direct", &name, handler)
     }
 
     async fn send(
@@ -117,6 +268,10 @@ impl ChannelHost for RuntimeHost {
         payload: Vec<u8>,
         tag: Option<String>,
     ) -> Result<(), HostError> {
+        self.session.lifecycle().check_running()?;
+        if !self.session.channel_registered(&channel) {
+            return Err(HostError::UnknownChannel { channel });
+        }
         let endpoint_id = self.paired(&endpoint_id)?;
         self.session.queue_frame(
             endpoint_id,
@@ -134,23 +289,37 @@ impl ChannelHost for RuntimeHost {
         channel: String,
         payload: Vec<u8>,
     ) -> Result<Vec<u8>, HostError> {
+        self.session.lifecycle().check_running()?;
+        if !self.session.channel_registered(&channel) {
+            return Err(HostError::UnknownChannel { channel });
+        }
         let endpoint_id = self.paired(&endpoint_id)?;
-        let connection = self
-            .session
-            .endpoint()
-            .connect(endpoint_id, mist_sdk::channel_alpn(&channel).as_slice())
-            .await
-            .map_err(transport_error)?;
-        let (mut send, mut recv) = connection.open_bi().await.map_err(transport_error)?;
-        write_channel_frame(&mut send, &payload)
-            .await
-            .map_err(transport_error)?;
-        send.finish().map_err(transport_error)?;
-        let response = read_channel_frame(&mut recv)
-            .await
-            .map_err(transport_error)?;
-        connection.close(0u32.into(), b"request complete");
-        decode_response(channel, &response)
+        let operation = format!("channel request {channel}");
+        let channel_for_decode = channel.clone();
+        let result = tokio::time::timeout(CHANNEL_REQUEST_TIMEOUT, async {
+            let connection = self
+                .session
+                .endpoint()
+                .connect(endpoint_id, mist_sdk::channel_alpn(&channel).as_slice())
+                .await
+                .map_err(transport_error)?;
+            let (mut send, mut recv) = connection.open_bi().await.map_err(transport_error)?;
+            write_channel_frame(&mut send, &payload)
+                .await
+                .map_err(transport_error)?;
+            send.finish().map_err(transport_error)?;
+            let response = read_channel_frame(&mut recv)
+                .await
+                .map_err(transport_error)?;
+            connection.close(0u32.into(), b"request complete");
+            Ok::<Vec<u8>, HostError>(response)
+        })
+        .await
+        .map_err(|_| HostError::Timeout {
+            operation,
+            timeout_ms: CHANNEL_REQUEST_TIMEOUT_MS,
+        })??;
+        decode_response(channel_for_decode, &result)
     }
 
     fn cancel_pending(&self, endpoint_id: String, channel: String, tag: String) {
@@ -162,6 +331,7 @@ impl ChannelHost for RuntimeHost {
 
 impl KvHost for RuntimeHost {
     fn kv_get(&self, namespace: String, key: String) -> Result<Option<Vec<u8>>, HostError> {
+        self.session.lifecycle().check_running()?;
         self.session
             .state_store()
             .kv_get(&namespace, &key)
@@ -169,6 +339,7 @@ impl KvHost for RuntimeHost {
     }
 
     fn kv_set(&self, namespace: String, key: String, value: Vec<u8>) -> Result<(), HostError> {
+        self.session.lifecycle().check_running()?;
         self.session
             .state_store()
             .kv_set(&namespace, &key, &value)
@@ -176,6 +347,7 @@ impl KvHost for RuntimeHost {
     }
 
     fn kv_delete(&self, namespace: String, key: String) -> Result<(), HostError> {
+        self.session.lifecycle().check_running()?;
         self.session
             .state_store()
             .kv_delete(&namespace, &key)
@@ -187,6 +359,7 @@ impl KvHost for RuntimeHost {
         namespace: String,
         prefix: String,
     ) -> Result<Vec<(String, Vec<u8>)>, HostError> {
+        self.session.lifecycle().check_running()?;
         self.session
             .state_store()
             .kv_list(&namespace, &prefix)
@@ -196,6 +369,7 @@ impl KvHost for RuntimeHost {
 
 impl SecretHost for RuntimeHost {
     fn secret_get(&self, key: String) -> Result<Option<Vec<u8>>, HostError> {
+        self.session.lifecycle().check_running()?;
         self.session
             .secrets()
             .get(key)
@@ -205,9 +379,20 @@ impl SecretHost for RuntimeHost {
     }
 
     fn secret_set(&self, key: String, value: Vec<u8>) -> Result<(), HostError> {
+        self.session.lifecycle().check_running()?;
         self.session
             .secrets()
             .set(key, value)
+            .map_err(|error| HostError::Secret {
+                reason: error.to_string(),
+            })
+    }
+
+    fn secret_delete(&self, key: String) -> Result<(), HostError> {
+        self.session.lifecycle().check_running()?;
+        self.session
+            .secrets()
+            .delete(key)
             .map_err(|error| HostError::Secret {
                 reason: error.to_string(),
             })
@@ -216,11 +401,15 @@ impl SecretHost for RuntimeHost {
 
 impl ExecutorHost for RuntimeHost {
     fn spawn(&self, future: Pin<Box<dyn Future<Output = ()> + Send + 'static>>) {
-        self.session.executor().spawn(future);
+        if self.session.lifecycle().is_running() {
+            self.session.executor().spawn(future);
+        }
     }
 
     fn spawn_blocking(&self, task: Box<dyn FnOnce() + Send + 'static>) {
-        self.session.executor().spawn_blocking(task);
+        if self.session.lifecycle().is_running() {
+            self.session.executor().spawn_blocking(task);
+        }
     }
 }
 
@@ -239,7 +428,8 @@ impl IrohTransportHost for RuntimeIrohTransport {
         alpn: Vec<u8>,
         handler: Arc<dyn ProtocolHandler>,
     ) -> Result<(), HostError> {
-        self.session.attach_protocol(alpn, handler)
+        self.session.lifecycle().check_running()?;
+        self.session.attach_protocol("direct", alpn, handler)
     }
 }
 

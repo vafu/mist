@@ -6,7 +6,12 @@ import android.security.keystore.KeyProperties
 import android.util.Base64
 import io.github.vafu.mist.sdk.SecretStore
 import io.github.vafu.mist.sdk.SecretStoreException
+import android.security.keystore.KeyPermanentlyInvalidatedException
+import java.io.IOException
+import java.security.GeneralSecurityException
 import java.security.KeyStore
+import java.security.KeyStoreException
+import java.security.ProviderException
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -19,9 +24,10 @@ import javax.crypto.spec.GCMParameterSpec
  * app-private SharedPreferences. The Keystore key is namespaced by the
  * Mist secret namespace so separate application configs stay isolated.
  *
- * Any Keystore or storage failure throws [SecretStoreException.Failed]; the
- * Rust runtime wraps this store with its SQLite fallback store, so missing or
- * unavailable Keystore entries transparently use the fallback.
+ * Keystore availability/provider failures throw `Unavailable` so the Rust
+ * fallback store can use SQLite; malformed/undecryptable entries throw
+ * `Corrupt` and must not silently rotate identity; unexpected commit failures
+ * throw `Failed`.
  */
 internal class AndroidSecretStore(
     context: Context,
@@ -56,50 +62,72 @@ internal class AndroidSecretStore(
 
     override fun get(key: String): ByteArray? {
         val encoded = prefs.getString(key, null) ?: return null
+        val combined = try {
+            Base64.decode(encoded, Base64.NO_WRAP)
+        } catch (error: Exception) {
+            throw SecretStoreException.Corrupt(
+                "stored secret '$key' is not valid base64: ${error.message ?: error.javaClass.name}",
+            )
+        }
+        if (combined.size <= IV_BYTES) {
+            throw SecretStoreException.Corrupt("stored secret '$key' is truncated")
+        }
+        val key = try {
+            secretKey()
+        } catch (error: Exception) {
+            throw keystoreError("read", key, error)
+        }
         return try {
-            val combined = Base64.decode(encoded, Base64.NO_WRAP)
-            if (combined.size <= IV_BYTES) {
-                throw IllegalArgumentException("stored secret is truncated")
-            }
             val iv = combined.copyOfRange(0, IV_BYTES)
             val ciphertext = combined.copyOfRange(IV_BYTES, combined.size)
             val cipher = Cipher.getInstance(TRANSFORMATION)
-            cipher.init(Cipher.DECRYPT_MODE, secretKey(), GCMParameterSpec(TAG_BITS, iv))
+            cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(TAG_BITS, iv))
             cipher.doFinal(ciphertext)
         } catch (error: Exception) {
-            throw SecretStoreException.Failed(
-                "Android Keystore read failed for '$key': ${error.message ?: error.javaClass.name}",
+            throw SecretStoreException.Corrupt(
+                "stored secret '$key' cannot be decrypted: ${error.message ?: error.javaClass.name}",
             )
         }
     }
 
+    private fun keystoreError(operation: String, key: String, error: Exception): SecretStoreException =
+        when (error) {
+            is KeyPermanentlyInvalidatedException -> SecretStoreException.Corrupt(
+                "Android Keystore key is permanently invalidated during $operation of '$key': ${error.message ?: error.javaClass.name}",
+            )
+            is IOException, is KeyStoreException, is ProviderException -> SecretStoreException.Unavailable(
+                "Android Keystore unavailable during $operation of '$key': ${error.message ?: error.javaClass.name}",
+            )
+            else -> SecretStoreException.Failed(
+                "Android Keystore $operation failed for '$key': ${error.message ?: error.javaClass.name}",
+            )
+        }
+
     override fun set(key: String, value: ByteArray) {
-        try {
+        val keyObj = try {
+            secretKey()
+        } catch (error: Exception) {
+            throw keystoreError("write", key, error)
+        }
+        val encoded = try {
             val cipher = Cipher.getInstance(TRANSFORMATION)
-            cipher.init(Cipher.ENCRYPT_MODE, secretKey())
+            cipher.init(Cipher.ENCRYPT_MODE, keyObj)
             val iv = cipher.iv
             val ciphertext = cipher.doFinal(value)
-            val combined = iv + ciphertext
-            val encoded = Base64.encodeToString(combined, Base64.NO_WRAP)
-            if (!prefs.edit().putString(key, encoded).commit()) {
-                throw IllegalStateException("SharedPreferences commit failed")
-            }
-        } catch (error: Exception) {
+            Base64.encodeToString(iv + ciphertext, Base64.NO_WRAP)
+        } catch (error: GeneralSecurityException) {
             throw SecretStoreException.Failed(
                 "Android Keystore write failed for '$key': ${error.message ?: error.javaClass.name}",
             )
         }
+        if (!prefs.edit().putString(key, encoded).commit()) {
+            throw SecretStoreException.Failed("SharedPreferences commit failed for '$key'")
+        }
     }
 
     override fun delete(key: String) {
-        try {
-            if (!prefs.edit().remove(key).commit()) {
-                throw IllegalStateException("SharedPreferences commit failed")
-            }
-        } catch (error: Exception) {
-            throw SecretStoreException.Failed(
-                "Android Keystore delete failed for '$key': ${error.message ?: error.javaClass.name}",
-            )
+        if (!prefs.edit().remove(key).commit()) {
+            throw SecretStoreException.Failed("SharedPreferences commit failed for '$key'")
         }
     }
 

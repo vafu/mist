@@ -7,11 +7,14 @@
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Mutex, PoisonError};
+use std::time::Duration;
 
 use iroh::{Endpoint, EndpointId};
 use mist_sdk::channel_alpn;
 
 use crate::protocol::write_channel_frame;
+
+const OUTBOX_STOP_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// One scheduled outbound channel frame.
 #[derive(Clone, Debug)]
@@ -209,27 +212,63 @@ impl Outbox {
     }
 }
 
+/// Failure while sending one outbound channel frame.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) enum OutboxSendError {
+    Retryable { reason: String },
+    Permanent { reason: String },
+}
+
+fn retryable(reason: impl std::fmt::Display) -> OutboxSendError {
+    OutboxSendError::Retryable {
+        reason: reason.to_string(),
+    }
+}
+
+fn classify_connect_message(message: String) -> OutboxSendError {
+    let lower = message.to_lowercase();
+    if lower.contains("alpn")
+        || lower.contains("no common protocol")
+        || lower.contains("protocol mismatch")
+    {
+        OutboxSendError::Permanent { reason: message }
+    } else {
+        OutboxSendError::Retryable { reason: message }
+    }
+}
+
 /// Writes one outbound channel frame on a fresh connection negotiated for the
 /// message's channel ALPN.
 pub(crate) async fn send(
     endpoint: &Endpoint,
     endpoint_id: EndpointId,
     message: &Outbound,
-) -> Result<(), String> {
+) -> Result<(), OutboxSendError> {
     let connection = endpoint
         .connect(endpoint_id, channel_alpn(&message.channel).as_slice())
         .await
-        .map_err(|error| error.to_string())?;
-    let mut stream = connection
-        .open_uni()
-        .await
-        .map_err(|error| error.to_string())?;
+        .map_err(|error| classify_connect_message(error.to_string()))?;
+    let mut stream = connection.open_uni().await.map_err(retryable)?;
     write_channel_frame(&mut stream, &message.payload)
         .await
-        .map_err(|error| error.to_string())?;
-    stream.finish().map_err(|error| error.to_string())?;
-    connection.close(0u32.into(), b"frame sent");
-    Ok(())
+        .map_err(retryable)?;
+    stream.finish().map_err(retryable)?;
+    match tokio::time::timeout(OUTBOX_STOP_TIMEOUT, stream.stopped()).await {
+        Ok(Ok(_)) => {
+            connection.close(0u32.into(), b"frame sent");
+            Ok(())
+        }
+        Ok(Err(error)) => {
+            connection.close(0u32.into(), b"frame send failed");
+            Err(retryable(error))
+        }
+        Err(_) => {
+            connection.close(0u32.into(), b"frame send timed out");
+            Err(OutboxSendError::Retryable {
+                reason: "timed out waiting for stream acknowledgement".to_owned(),
+            })
+        }
+    }
 }
 
 #[cfg(test)]
@@ -350,6 +389,18 @@ mod tests {
         assert_eq!(popped.payload, b"second");
         outbox.complete(peer, &popped);
         assert!(outbox.next(peer).is_none());
+    }
+
+    #[test]
+    fn connect_errors_are_classified_for_retry() {
+        assert!(matches!(
+            classify_connect_message("peer closed: no common protocol".to_owned()),
+            OutboxSendError::Permanent { .. }
+        ));
+        assert!(matches!(
+            classify_connect_message("relay unavailable".to_owned()),
+            OutboxSendError::Retryable { .. }
+        ));
     }
 
     #[test]

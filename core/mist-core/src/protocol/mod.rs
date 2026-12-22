@@ -16,7 +16,7 @@ use mist_sdk::{DeviceClass, DeviceInfo, Platform};
 
 pub(crate) const SESSION_PROTOCOL_VERSION: u32 = 1;
 const MAX_CONTROL_FRAME_SIZE: usize = 64 * 1024;
-pub(crate) const MAX_CHANNEL_FRAME_SIZE: usize = 16 * 1024 * 1024;
+pub(crate) use mist_sdk::MAX_CHANNEL_FRAME_SIZE;
 
 #[allow(
     dead_code,

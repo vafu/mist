@@ -18,6 +18,19 @@ val repositoryRoot = layout.projectDirectory.dir("../..")
 val coreDirectory = repositoryRoot.dir("core")
 val sdkDirectory = coreDirectory.dir("mist-sdk")
 val ffiDirectory = repositoryRoot.dir("mist-connect/ffi")
+val mistRustInputDirs = listOf(
+    coreDirectory.dir("mist"),
+    coreDirectory.dir("mist-core"),
+    sdkDirectory,
+    repositoryRoot.dir("extensions"),
+    ffiDirectory,
+).map { it.asFile }
+val mistRustInputFiles = listOf(
+    repositoryRoot.file("Cargo.toml").asFile,
+    repositoryRoot.file("Cargo.lock").asFile,
+)
+extra["mistRustInputDirs"] = mistRustInputDirs
+extra["mistRustInputFiles"] = mistRustInputFiles
 val uniffiConfig = layout.projectDirectory.file("uniffi.toml")
 val sdkUniffiConfig = layout.projectDirectory.file("uniffi-sdk.toml")
 val notificationsUniffiConfig = layout.projectDirectory.file("uniffi-notifications.toml")
@@ -52,18 +65,10 @@ val buildMistHostLibrary by tasks.registering(Exec::class) {
     description = "Builds Mist metadata for binding generation"
     workingDir(repositoryRoot)
     commandLine("cargo", "build", "--package", "mist-connect-ffi")
-    inputs.files(
-        repositoryRoot.file("Cargo.toml"),
-        repositoryRoot.file("Cargo.lock"),
-        coreDirectory.file("mist-core/Cargo.toml"),
-        coreDirectory.file("mist-core/build.rs"),
-        sdkDirectory.file("Cargo.toml"),
-        ffiDirectory.file("Cargo.toml"),
-    )
-    inputs.dir(coreDirectory.dir("mist-core/proto"))
-    inputs.dir(coreDirectory.dir("mist-core/src"))
-    inputs.dir(sdkDirectory.dir("src"))
-    inputs.dir(ffiDirectory.dir("src"))
+    inputs.files(mistRustInputFiles)
+    for (dir in mistRustInputDirs) {
+        inputs.dir(dir)
+    }
     outputs.file(hostLibrary)
 }
 
