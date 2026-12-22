@@ -669,7 +669,10 @@ impl Session {
                 match outbox::send(&session.endpoint, endpoint_id, &message).await {
                     Ok(()) => session.outbox.complete(endpoint_id, &message),
                     Err(OutboxSendError::Retryable { .. }) => {
-                        session.outbox.requeue_front(endpoint_id, message);
+                        let retry = session.outbox.requeue_front(endpoint_id, message);
+                        if retry {
+                            session.start_outbox_flush(endpoint_id);
+                        }
                         break;
                     }
                     Err(OutboxSendError::Permanent { reason }) => {

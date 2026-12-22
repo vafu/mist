@@ -58,6 +58,7 @@ struct EndpointQueue {
     bytes: usize,
     flushing: bool,
     in_flight: usize,
+    reschedule: bool,
 }
 
 impl EndpointQueue {
@@ -114,6 +115,9 @@ impl Outbox {
         }
         queue.bytes += size;
         queue.messages.push_back(message);
+        if queue.flushing {
+            queue.reschedule = true;
+        }
         Ok(())
     }
 
@@ -152,7 +156,7 @@ impl Outbox {
     ///
     /// The next flush is triggered reactively by a connection install or a new
     /// queued frame (Mist avoids timer-driven retry loops).
-    pub(crate) fn requeue_front(&self, endpoint_id: EndpointId, message: Outbound) {
+    pub(crate) fn requeue_front(&self, endpoint_id: EndpointId, message: Outbound) -> bool {
         let size = message.accounted_bytes();
         let mut queues = self.queues.lock().unwrap_or_else(PoisonError::into_inner);
         let queue = queues.entry(endpoint_id).or_default();
@@ -162,6 +166,9 @@ impl Outbox {
         queue.messages.push_front(message);
         queue.in_flight = queue.in_flight.saturating_sub(1);
         queue.flushing = false;
+        let reschedule = queue.reschedule;
+        queue.reschedule = false;
+        reschedule
     }
 
     /// Drops queued frames for one endpoint matching `channel` and `tag`.
@@ -230,6 +237,10 @@ fn classify_connect_message(message: String) -> OutboxSendError {
     if lower.contains("alpn")
         || lower.contains("no common protocol")
         || lower.contains("protocol mismatch")
+        || lower.contains("doesn't support any known protocol")
+        || lower.contains("does not support any known protocol")
+        || lower.contains("no application protocol")
+        || lower.contains("no_application_protocol")
     {
         OutboxSendError::Permanent { reason: message }
     } else {
@@ -376,7 +387,7 @@ mod tests {
         outbox.push(peer, first.clone()).unwrap();
         assert!(outbox.begin_flush(peer));
         let popped = outbox.next(peer).unwrap();
-        outbox.requeue_front(peer, popped);
+        assert!(!outbox.requeue_front(peer, popped));
         // Flush slot released; new work can schedule again.
         assert!(outbox.begin_flush(peer));
         outbox
@@ -398,9 +409,29 @@ mod tests {
             OutboxSendError::Permanent { .. }
         ));
         assert!(matches!(
+            classify_connect_message("peer doesn't support any known protocol".to_owned()),
+            OutboxSendError::Permanent { .. }
+        ));
+        assert!(matches!(
             classify_connect_message("relay unavailable".to_owned()),
             OutboxSendError::Retryable { .. }
         ));
+    }
+
+    #[test]
+    fn push_during_failed_flush_requests_reschedule() {
+        let peer = endpoint_id();
+        let outbox = Outbox::default();
+        outbox.push(peer, message("files", b"first", None)).unwrap();
+        assert!(outbox.begin_flush(peer));
+        let popped = outbox.next(peer).unwrap();
+        // A second frame arrives while the first is in flight.
+        outbox
+            .push(peer, message("files", b"second", None))
+            .unwrap();
+        assert!(outbox.requeue_front(peer, popped));
+        // Reschedule was requested and the queue is flushable again.
+        assert!(outbox.begin_flush(peer));
     }
 
     #[test]

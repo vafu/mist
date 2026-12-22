@@ -565,26 +565,35 @@ impl Vaults for VaultService {
             return Err(VaultError::UnknownVault { vault_id });
         }
         let devices = host.device_manager().list();
-        self.shared
+        let local_endpoint_id = host.endpoint_id();
+        let local_device = host.device_info();
+        Ok(self
+            .shared
             .load_members(&host, &vault_id)?
             .into_iter()
             .map(|member| {
-                let device = devices
-                    .iter()
-                    .find(|device| device.endpoint_id == member.endpoint_id)
-                    .map(|device| device.device.clone())
-                    .ok_or_else(|| VaultError::UnknownDevice {
-                        endpoint_id: member.endpoint_id.clone(),
-                    })?;
-                Ok(VaultMember {
+                let device = if member.endpoint_id == local_endpoint_id {
+                    local_device.clone()
+                } else {
+                    devices
+                        .iter()
+                        .find(|device| device.endpoint_id == member.endpoint_id)
+                        .map(|device| device.device.clone())
+                        .unwrap_or_else(|| DeviceInfo {
+                            display_name: member.endpoint_id.clone(),
+                            device_class: mist_sdk::DeviceClass::Other,
+                            platform: mist_sdk::Platform::Other,
+                        })
+                };
+                VaultMember {
                     vault_id: member.vault_id,
                     endpoint_id: member.endpoint_id,
                     device,
                     access: member.access,
                     granted: member.granted,
-                })
+                }
             })
-            .collect()
+            .collect())
     }
 
     async fn grant(

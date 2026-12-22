@@ -780,9 +780,6 @@ impl NotificationsHandler {
         }
         let mut images = images.into_iter();
         for is_icon in [true, false] {
-            let Some(metadata) = images.next() else {
-                break;
-            };
             let slot = if is_icon {
                 &mut notification.app_icon
             } else {
@@ -791,6 +788,9 @@ impl NotificationsHandler {
             if slot.is_none() {
                 continue;
             }
+            let Some(metadata) = images.next() else {
+                break;
+            };
             if self
                 .shared
                 .blobs
