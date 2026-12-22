@@ -16,9 +16,16 @@ This app retains only its shared Compose UI and Android-specific host services.
 
 `MistRuntimeService` builds the Android `AppConfig` once from its private
 files directory (`filesDir/mist`) with app id / secret namespace
-`io.github.vafu.mist`, creates the minimal KMP runtime with `AndroidSecretStore`,
-then attaches the blobs, notifications, clipboard, files, media, and vault
-extensions under the same state directory. `AndroidSecretStore` wraps each secret with a
+`io.github.vafu.mist`, creates the minimal KMP runtime with
+`AndroidKeystoreSecretStore`, then attaches the blobs, notifications, clipboard,
+files, media, and vault extensions under the same state directory. The service
+and its process-local components delegate platform mechanics to the KMP SDK's
+Android bridges: `AndroidNotificationBridge` and a thin listener/action-receiver
+pair, `AndroidClipboard` with the SDK FileProvider, `AndroidFiles` inbox
+publishing, and `AndroidLocalMediaSessions`/`AndroidRemoteMediaSession` for
+media discovery and remote controls. Notification channels/icons/names, app
+permissions, share-sheet entry points, file policy, and the `:mist` service/AIDL
+lifecycle remain in this app. `AndroidSecretStore` wraps each secret with a
 non-exportable Android Keystore AES-GCM key and stores ciphertext+IV in
 app-private SharedPreferences; the Rust runtime wraps it with the SQLite
 fallback store, so `Unavailable` Keystore entries use SQLite, while `Corrupt`

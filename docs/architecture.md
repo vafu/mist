@@ -52,10 +52,17 @@ embedding app / FFI / Linux daemon
   `attach_*` function plus a concrete service wrapper. The `mist-kmp-native`
   cdylib links all components and packages as `libmist_kmp.so`; Gradle modules
   expose `:mist-kmp-core` and each `:extensions:mist-kmp-ext-*` as separate
-  dependencies. KMP wrapper futures use abort-on-drop task handles. The
-  consuming app owns platform behavior (notification posting, media UI, etc.).
-  `mist-connect/linux` is the `mistd` daemon and `mist` D-Bus client;
-  `mist-connect/mobile` is the KMP UI and Android host consuming the KMP SDK.
+  dependencies. KMP wrapper futures use abort-on-drop task handles.
+  Extension `androidMain` also contains reusable platform bridges that depend
+  only on Android APIs, the attached extension handle, and app-supplied
+  config/callbacks: `AndroidNotificationBridge`/listener base,
+  `AndroidClipboard`, `AndroidFiles`, `AndroidLocalMediaSessions`,
+  `AndroidRemoteMediaSession`, plus core `AndroidKeystoreSecretStore` and
+  `AndroidContent` helpers. Platform bridges are in-process and do not know the
+  app's process/AIDL layout. The consuming app owns permissions, branding,
+  UI, share/file policy, and service/process lifecycle. `mist-connect/linux`
+  is the `mistd` daemon and `mist` D-Bus client; `mist-connect/mobile` is the
+  KMP UI and Android host consuming the KMP SDK.
 - `Host` is the only runtime seam an extension sees, split into domain traits
   (`ChannelHost`, `KvHost`, `SecretHost`, `ExecutorHost`) plus identity/device
   and feature-gated Iroh transport accessors. Core never decodes extension

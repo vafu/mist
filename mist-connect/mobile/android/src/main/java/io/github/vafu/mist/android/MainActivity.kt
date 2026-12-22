@@ -1,13 +1,9 @@
 package io.github.vafu.mist.android
 
 import android.Manifest
-import android.app.NotificationManager
-import android.content.ComponentName
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
-import android.provider.Settings
-import android.provider.OpenableColumns
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -25,6 +21,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import io.github.vafu.mist.MistApp
+import io.github.vafu.mist.kmp.android.AndroidContent
+import io.github.vafu.mist.kmp.ext.notifications.android.AndroidNotificationAccess
 import kotlinx.coroutines.launch
 
 public class MainActivity : ComponentActivity() {
@@ -65,7 +63,10 @@ public class MainActivity : ComponentActivity() {
             ) { uri ->
                 if (uri != null) {
                     scope.launch {
-                        val path = controller.cacheSharedFile(uri, displayName(uri))
+                        val path = controller.cacheSharedFile(
+                            uri,
+                            AndroidContent.displayName(this@MainActivity, uri),
+                        )
                         if (path != null) {
                             runCatching { controller.shareFile(path) }
                         }
@@ -88,7 +89,7 @@ public class MainActivity : ComponentActivity() {
                                 }
                             },
                             requestNotificationListener = {
-                                startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+                                startActivity(AndroidNotificationAccess.listenerSettingsIntent())
                             },
                             pickAndShareFile = { shareFilePicker.launch(arrayOf("*/*")) },
                         )
@@ -104,26 +105,12 @@ public class MainActivity : ComponentActivity() {
     }
 
     private fun updateNotificationPermissions() {
-        notificationPostingGranted = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
-            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) ==
-            android.content.pm.PackageManager.PERMISSION_GRANTED
-        val component = ComponentName(this, MistNotificationListenerService::class.java)
-        notificationListenerGranted = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
-            getSystemService(NotificationManager::class.java)
-                .isNotificationListenerAccessGranted(component)
-        } else {
-            Settings.Secure.getString(contentResolver, "enabled_notification_listeners")
-                ?.split(':')
-                ?.mapNotNull(ComponentName::unflattenFromString)
-                ?.contains(component) == true
-        }
+        notificationPostingGranted = AndroidNotificationAccess.isPostingGranted(this)
+        notificationListenerGranted = AndroidNotificationAccess.isListenerGranted(
+            this,
+            MistNotificationListenerService::class.java,
+        )
     }
-
-    private fun displayName(uri: android.net.Uri): String? =
-        contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
-            ?.use { cursor ->
-                if (cursor.moveToFirst()) cursor.getString(0) else null
-            }
 
     private companion object {
         const val EXTRA_PAIR_OFFER = "io.github.vafu.mist.PAIR_OFFER"

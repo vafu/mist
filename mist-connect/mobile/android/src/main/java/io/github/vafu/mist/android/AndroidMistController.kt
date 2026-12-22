@@ -1,7 +1,5 @@
 package io.github.vafu.mist.android
 
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -12,6 +10,9 @@ import android.os.IBinder
 import io.github.vafu.mist.MistController
 import io.github.vafu.mist.MistControllerState
 import io.github.vafu.mist.ext.clipboard.ClipboardContent
+import io.github.vafu.mist.kmp.android.AndroidContent
+import io.github.vafu.mist.kmp.ext.clipboard.android.AndroidClipboard
+import io.github.vafu.mist.kmp.ext.clipboard.android.AndroidClipboardConfig
 import io.github.vafu.mist.sdk.ConnectionTransport
 import io.github.vafu.mist.sdk.DeviceClass
 import io.github.vafu.mist.sdk.DeviceInfo
@@ -19,13 +20,11 @@ import io.github.vafu.mist.sdk.DeviceStatus
 import io.github.vafu.mist.sdk.ManagedDevice
 import io.github.vafu.mist.sdk.Platform
 import java.io.File
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.withContext
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
@@ -39,8 +38,8 @@ public class AndroidMistController(context: Context) : MistController {
     override val state: StateFlow<MistControllerState> = mutableState.asStateFlow()
 
     private val clipboardReceivers = java.util.concurrent.CopyOnWriteArrayList<(Bundle) -> Unit>()
-    private val actionReceivers = java.util.concurrent.CopyOnWriteArrayList<(Bundle) -> Unit>()
-    private val consumedReceivers = java.util.concurrent.CopyOnWriteArrayList<(Bundle) -> Unit>()
+    private val clipboardAdapter =
+        AndroidClipboard(applicationContext, AndroidClipboardConfig.forContext(applicationContext))
 
     private val callback: IMistCallback = object : IMistCallback.Stub() {
         override fun onStateChanged(state: Bundle) {
@@ -49,14 +48,6 @@ public class AndroidMistController(context: Context) : MistController {
 
         override fun onClipboardReceived(content: Bundle) {
             clipboardReceivers.forEach { receiver -> runCatching { receiver(content) } }
-        }
-
-        override fun onNotificationAction(activation: Bundle) {
-            actionReceivers.forEach { receiver -> runCatching { receiver(activation) } }
-        }
-
-        override fun onNotificationConsumed(consumption: Bundle) {
-            consumedReceivers.forEach { receiver -> runCatching { receiver(consumption) } }
         }
     }
 
@@ -133,20 +124,12 @@ public class AndroidMistController(context: Context) : MistController {
 
     /** Copies a picked document into app-private cache before sharing it. */
     public suspend fun cacheSharedFile(uri: Uri, displayName: String?): String? =
-        withContext(Dispatchers.IO) {
-            runCatching {
-                val directory = File(applicationContext.cacheDir, "files/out").apply { mkdirs() }
-                val name = displayName
-                    ?.substringAfterLast('/')
-                    ?.takeIf { it.isNotBlank() }
-                    ?: "shared-${System.currentTimeMillis()}"
-                val target = File(directory, name)
-                applicationContext.contentResolver.openInputStream(uri)?.use { input ->
-                    target.outputStream().use { output -> input.copyTo(output) }
-                } ?: return@withContext null
-                target.absolutePath
-            }.getOrNull()
-        }
+        AndroidContent.copyUriToFile(
+            context = applicationContext,
+            uri = uri,
+            directory = File(applicationContext.cacheDir, "files/out"),
+            preferredName = displayName,
+        )?.absolutePath
 
     override fun subscribeClipboard(onReceived: (ClipboardContent) -> Unit): AutoCloseable {
         val receiver: (Bundle) -> Unit = { bundle ->
@@ -157,79 +140,12 @@ public class AndroidMistController(context: Context) : MistController {
         return AutoCloseable { clipboardReceivers.remove(receiver) }
     }
 
-    private suspend fun readClipboard(): ClipboardContent? = withContext(Dispatchers.Main) {
-        val manager = applicationContext.getSystemService(ClipboardManager::class.java)
-        val clip = manager.primaryClip ?: return@withContext null
-        if (clip.itemCount == 0) return@withContext null
-        val item = clip.getItemAt(0)
-        val uri = item.uri
-        if (uri != null) {
-            val mimeType = applicationContext.contentResolver.getType(uri) ?: "application/octet-stream"
-            if (mimeType.startsWith("image/")) {
-                val file = copyToCache(uri, mimeType) ?: return@withContext null
-                return@withContext ClipboardContent.Blob(mimeType, file.absolutePath)
-            }
-        }
-        item.coerceToText(applicationContext).toString().takeIf { it.isNotBlank() }?.let {
-            ClipboardContent.Text(it)
-        }
-    }
-
-    /** Registers a listener for actions activated on this device's notifications. */
-    public fun subscribeNotificationActions(onActivated: (String, String, String) -> Unit): AutoCloseable {
-        val receiver: (Bundle) -> Unit = { bundle ->
-            val endpoint = bundle.getString(KEY_ACTIVATION_ENDPOINT).orEmpty()
-            val notification = bundle.getString(KEY_ACTIVATION_NOTIFICATION).orEmpty()
-            val action = bundle.getString(KEY_ACTIVATION_ACTION).orEmpty()
-            if (endpoint.isNotEmpty() && notification.isNotEmpty() && action.isNotEmpty()) {
-                onActivated(endpoint, notification, action)
-            }
-        }
-        actionReceivers.add(receiver)
-        return AutoCloseable { actionReceivers.remove(receiver) }
-    }
-
-    /** Registers a listener for this device's notifications consumed by peers. */
-    public fun subscribeConsumedNotifications(onConsumed: (String, String) -> Unit): AutoCloseable {
-        val receiver: (Bundle) -> Unit = { bundle ->
-            val endpoint = bundle.getString(KEY_ACTIVATION_ENDPOINT).orEmpty()
-            val notification = bundle.getString(KEY_ACTIVATION_NOTIFICATION).orEmpty()
-            if (endpoint.isNotEmpty() && notification.isNotEmpty()) {
-                onConsumed(endpoint, notification)
-            }
-        }
-        consumedReceivers.add(receiver)
-        return AutoCloseable { consumedReceivers.remove(receiver) }
-    }
+    private suspend fun readClipboard(): ClipboardContent? = clipboardAdapter.readPrimaryClip()
 
     override fun close() {
         runCatching { remoteService.value?.unregisterCallback(callback) }
         runCatching { applicationContext.unbindService(connection) }
     }
-
-    private suspend fun copyToCache(uri: Uri, mimeType: String): File? =
-        withContext(Dispatchers.IO) {
-            runCatching {
-                val directory = File(applicationContext.cacheDir, "clipboard/out").apply { mkdirs() }
-                val path = File(
-                    directory,
-                    "clipboard-${System.currentTimeMillis()}.${extension(mimeType)}",
-                )
-                applicationContext.contentResolver.openInputStream(uri)?.use { input ->
-                    path.outputStream().use { output -> input.copyTo(output) }
-                } ?: return@withContext null
-                path
-            }.getOrNull()
-        }
-
-    private fun extension(mimeType: String): String =
-        when (mimeType) {
-            "image/png" -> "png"
-            "image/jpeg" -> "jpg"
-            "image/webp" -> "webp"
-            "image/gif" -> "gif"
-            else -> "bin"
-        }
 
     private fun connectionIntent(): Intent =
         Intent(applicationContext, MistRuntimeService::class.java).setAction(MistServiceStarter.ACTION_START)

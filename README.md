@@ -14,8 +14,8 @@ The repository currently contains:
 - `extensions/mist-ext-*`, optional feature extensions (blobs, notifications,
   clipboard, media, files, vault) composed by the embedding application.
 - `mist-connect/ffi`, the UniFFI facade for non-KMP embedders and existing tests.
-- `mist-connect/kmp`, the reusable Kotlin Multiplatform Mist SDK (core runtime
-  plus separately depend-able extension modules).
+- `mist-connect/kmp`, the reusable Kotlin Multiplatform Mist SDK (core runtime,
+  generated extension handles, and reusable Android platform bridges).
 - `mist-connect/linux`, the `mistd` Linux daemon and its thin D-Bus CLI `mist`.
 - `mist-connect/mobile`, the shared KMP mobile application and Android host.
 
@@ -38,9 +38,11 @@ ANDROID_HOME=/path/to/Android/Sdk ./gradlew check :android:assembleDebug --offli
 ```
 
 The mobile application consumes `mist-connect/kmp` as an included Gradle build
-and uses its generated bindings instead of generating UniFFI code itself. The
+and uses its generated bindings and reusable Android bridges (notifications,
+clipboard, files, media, Keystore) instead of duplicating platform glue. The
 SDK generates Kotlin bindings from `mist-kmp-native` with Gobley and builds
-`libmist_kmp.so` for Android. The Android foreground service runs in a dedicated
+`libmist_kmp.so` for Android. App branding, permissions, UI, file destinations,
+and runtime process/service lifecycle remain in the app. The Android foreground service runs in a dedicated
 `:mist` process; the activity is a Binder-backed controller and does not own
 native state.
 

@@ -57,11 +57,16 @@
         </activity>
         <receiver
             android:name=".MistMediaButtonReceiver"
-            android:exported="true">
+            android:exported="true"
+            android:process=":mist">
             <intent-filter>
                 <action android:name="android.intent.action.MEDIA_BUTTON" />
             </intent-filter>
         </receiver>
+        <receiver
+            android:name=".MistNotificationActionReceiver"
+            android:exported="false"
+            android:process=":mist" />
         <receiver
             android:name=".MistBootReceiver"
             android:enabled="true"
@@ -70,15 +75,6 @@
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
             </intent-filter>
         </receiver>
-        <provider
-            android:name="androidx.core.content.FileProvider"
-            android:authorities="${applicationId}.clipboard"
-            android:exported="false"
-            android:grantUriPermissions="true">
-            <meta-data
-                android:name="android.support.FILE_PROVIDER_PATHS"
-                android:resource="@xml/clipboard_paths" />
-        </provider>
         <service
             android:name=".MistRuntimeService"
             android:exported="false"
