@@ -39,14 +39,23 @@ embedding app / FFI / Linux daemon
   `notifications`, `clipboard`, `files`, `media`, `vault`, `full` default) and
   matching FFI features let minimal builds omit extensions/`iroh-replica`; the
   default full build links every plugin.
-- `mist-connect/ffi` is the UniFFI facade. Each `MistConnect` owns a private
-  multi-thread Tokio runtime (2 workers); constructors/getters/shutdown are
-  synchronous blocking calls over it, while network/service methods are
-  `suspend` wrappers that spawn onto the owned runtime and await their join
-  handle. Service trait interfaces are not exported directly to UniFFI; concrete
-  wrapper objects (`MistDevices`, `MistFiles`, ...) and event streams are.
+- `mist-connect/ffi` is the monolithic UniFFI facade for non-KMP embedders.
+  Each `MistConnect` owns a private multi-thread Tokio runtime (2 workers);
+  constructors/getters/shutdown are synchronous blocking calls over it, while
+  network/service methods are `suspend` wrappers that spawn onto the owned
+  runtime and abort on drop. Service trait interfaces are not exported directly
+  to UniFFI; concrete wrapper objects (`MistDevices`, `MistFiles`, ...) and event
+  streams are.
+- `mist-connect/kmp` is the reusable Kotlin Multiplatform SDK. Its Rust
+  components are split by domain: `mist-kmp-core` owns the minimal runtime
+  (`MistKmpRuntime`), and each extension has a KMP wrapper crate exposing an
+  `attach_*` function plus a concrete service wrapper. The `mist-kmp-native`
+  cdylib links all components and packages as `libmist_kmp.so`; Gradle modules
+  expose `:mist-kmp-core` and each `:extensions:mist-kmp-ext-*` as separate
+  dependencies. KMP wrapper futures use abort-on-drop task handles. The
+  consuming app owns platform behavior (notification posting, media UI, etc.).
   `mist-connect/linux` is the `mistd` daemon and `mist` D-Bus client;
-  `mist-connect/mobile` is the KMP UI and Android host.
+  `mist-connect/mobile` is the KMP UI and Android host consuming the KMP SDK.
 - `Host` is the only runtime seam an extension sees, split into domain traits
   (`ChannelHost`, `KvHost`, `SecretHost`, `ExecutorHost`) plus identity/device
   and feature-gated Iroh transport accessors. Core never decodes extension

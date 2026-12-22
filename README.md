@@ -13,7 +13,9 @@ The repository currently contains:
   devices).
 - `extensions/mist-ext-*`, optional feature extensions (blobs, notifications,
   clipboard, media, files, vault) composed by the embedding application.
-- `mist-connect/ffi`, the UniFFI facade used by mobile.
+- `mist-connect/ffi`, the UniFFI facade for non-KMP embedders and existing tests.
+- `mist-connect/kmp`, the reusable Kotlin Multiplatform Mist SDK (core runtime
+  plus separately depend-able extension modules).
 - `mist-connect/linux`, the `mistd` Linux daemon and its thin D-Bus CLI `mist`.
 - `mist-connect/mobile`, the shared KMP mobile application and Android host.
 
@@ -25,18 +27,22 @@ cargo clippy --workspace --all-targets --all-features -- -D warnings
 cargo fmt --all --check
 ```
 
-Build the Android target and its KMP host tests with:
+Build the KMP SDK and the Android application with:
 
 ```sh
-cd mist-connect/mobile
-./gradlew check :android:assembleDebug
+cd mist-connect/kmp
+ANDROID_HOME=/path/to/Android/Sdk ./gradlew :mist-kmp-core:compileAndroidMain --offline
+
+cd ../mobile
+ANDROID_HOME=/path/to/Android/Sdk ./gradlew check :android:assembleDebug --offline
 ```
 
-The mobile build consumes `../../../iroh-kmp` as an included source build and
-uses Gobley to generate Kotlin bindings from the Rust crates. Set
-`ANDROID_HOME` when that repository does not have its own `local.properties`.
-The Android foreground service runs in a dedicated `:mist` process; the
-activity is a Binder-backed controller and does not own native state.
+The mobile application consumes `mist-connect/kmp` as an included Gradle build
+and uses its generated bindings instead of generating UniFFI code itself. The
+SDK generates Kotlin bindings from `mist-kmp-native` with Gobley and builds
+`libmist_kmp.so` for Android. The Android foreground service runs in a dedicated
+`:mist` process; the activity is a Binder-backed controller and does not own
+native state.
 
 Run the Linux daemon, then start pairing from the D-Bus CLI. `mist pair`
 returns immediately after printing both a terminal QR code and the opaque

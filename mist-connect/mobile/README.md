@@ -3,26 +3,22 @@
 This self-contained Gradle project owns the shared KMP UI and platform mobile
 hosts. Android is currently the only configured target.
 
-Rust defines `mist-connect-ffi` (lib `mist_connect`), which composes the
-`mist-core` runtime with the `mist-ext-*` extensions; UniFFI metadata and the
-pinned Gobley generator produce KMP `expect` declarations and Android `actual`
-implementations. The facade exports synchronous `createMistConnect(AppConfig, DeviceInfo)`,
-`createMistConnectMinimal(...)`, and
-`createMistConnectWithOptions(AppConfig, DeviceInfo, MistConnectOptions, handler?, secretStore?)`,
-along with full-bundle compatibility wrappers. Each `MistConnect` owns its own
-Tokio runtime; service accessors return concrete wrapper objects (`MistDevices`,
-`MistPairing`, `MistNotifications`, `MistClipboard`, `MistFiles`, `MistMedia`,
-`MistVaults`, ...). Network/service methods remain `suspend` and execute on the
-owned runtime; getters, constructors, and shutdown are synchronous. Rust owns the
-SQLite database, stable Iroh identity, trusted devices, addresses, and live
-sessions. Platform types (`AppConfig`, `DeviceInfo`, devices, pairing) are
-generated into the `io.github.vafu.mist.sdk` package; the composed facade lives
-in `io.github.vafu.mist.connect`.
+The application consumes the reusable KMP SDK from `mist-connect/kmp` as an
+included Gradle build. The SDK provides the core runtime (`MistKmpRuntime`,
+devices, pairing) and separately depend-able extension modules
+(`mist-kmp-ext-blobs`, `...-notifications`, `...-clipboard`, `...-files`,
+`...-media`, `...-vaults`). Each runtime owns a private Tokio runtime; service
+operations are `suspend` wrappers over it, getters/constructors/shutdown are
+synchronous, and the generated bindings live in `io.github.vafu.mist.sdk`,
+`io.github.vafu.mist.kmp`, and `io.github.vafu.mist.ext.*`. Rust owns the SQLite
+database, stable Iroh identity, trusted devices, addresses, and live sessions.
+This app retains only its shared Compose UI and Android-specific host services.
 
 `MistRuntimeService` builds the Android `AppConfig` once from its private
 files directory (`filesDir/mist`) with app id / secret namespace
-`io.github.vafu.mist`, and passes it to the FFI constructor together with
-`AndroidSecretStore`. `AndroidSecretStore` wraps each secret with a
+`io.github.vafu.mist`, creates the minimal KMP runtime with `AndroidSecretStore`,
+then attaches the blobs, notifications, clipboard, files, media, and vault
+extensions under the same state directory. `AndroidSecretStore` wraps each secret with a
 non-exportable Android Keystore AES-GCM key and stores ciphertext+IV in
 app-private SharedPreferences; the Rust runtime wraps it with the SQLite
 fallback store, so `Unavailable` Keystore entries use SQLite, while `Corrupt`
@@ -49,5 +45,9 @@ connect, disconnect, and forget trusted devices.
 Build with:
 
 ```sh
-ANDROID_HOME=/path/to/Android/Sdk ./gradlew check :android:assembleDebug
+ANDROID_HOME=/path/to/Android/Sdk ./gradlew check :android:assembleDebug --offline
 ```
+
+The included `mist-connect/kmp` SDK builds `libmist_kmp.so` and generates the
+Kotlin bindings; the app no longer generates its own UniFFI bindings or builds
+a native library.

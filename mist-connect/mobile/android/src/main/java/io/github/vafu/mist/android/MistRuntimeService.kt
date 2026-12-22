@@ -26,16 +26,23 @@ import io.github.vafu.mist.ext.notifications.NotificationImage
 import io.github.vafu.mist.ext.notifications.NotificationKind
 import io.github.vafu.mist.sdk.PairingOffer
 import io.github.vafu.mist.sdk.Platform
-import io.github.vafu.mist.connect.MistClipboard
-import io.github.vafu.mist.connect.MistConnect
-import io.github.vafu.mist.connect.MistDevices
-import io.github.vafu.mist.connect.MistFiles
-import io.github.vafu.mist.connect.MistMedia
-import io.github.vafu.mist.connect.MistNotifications
-import io.github.vafu.mist.connect.MistPairing
-import io.github.vafu.mist.connect.MistConnectOptions
-import io.github.vafu.mist.connect.Plugin
-import io.github.vafu.mist.connect.createMistConnectWithOptions
+import io.github.vafu.mist.kmp.MistDevices
+import io.github.vafu.mist.kmp.MistKmpOptions
+import io.github.vafu.mist.kmp.MistKmpRuntime
+import io.github.vafu.mist.kmp.MistPairing
+import io.github.vafu.mist.kmp.createMistKmpRuntime
+import io.github.vafu.mist.kmp.ext.blobs.MistBlobs
+import io.github.vafu.mist.kmp.ext.blobs.attachBlobs
+import io.github.vafu.mist.kmp.ext.clipboard.MistClipboard
+import io.github.vafu.mist.kmp.ext.clipboard.attachClipboard
+import io.github.vafu.mist.kmp.ext.files.MistFiles
+import io.github.vafu.mist.kmp.ext.files.attachFiles
+import io.github.vafu.mist.kmp.ext.media.MistMedia
+import io.github.vafu.mist.kmp.ext.media.attachMedia
+import io.github.vafu.mist.kmp.ext.notifications.MistNotifications
+import io.github.vafu.mist.kmp.ext.notifications.attachNotifications
+import io.github.vafu.mist.kmp.ext.vaults.MistVaultServices
+import io.github.vafu.mist.kmp.ext.vaults.attachVaults
 import java.io.File
 import java.io.IOException
 import kotlinx.coroutines.CoroutineScope
@@ -59,13 +66,15 @@ public class MistRuntimeService : Service() {
 
     @Volatile
     private var foregroundStarted: Boolean = false
-    private var app: MistConnect? = null
+    private var app: MistKmpRuntime? = null
+    private var blobs: MistBlobs? = null
     private var devices: MistDevices? = null
     private var pairing: MistPairing? = null
     private var notifications: MistNotifications? = null
     private var clipboard: MistClipboard? = null
     private var files: MistFiles? = null
     private var media: MistMedia? = null
+    private var vaults: MistVaultServices? = null
     private var androidMedia: AndroidMedia? = null
     private var mediaSession: MistMediaSession? = null
 
@@ -373,44 +382,78 @@ public class MistRuntimeService : Service() {
     }
 
     private suspend fun startRuntime() {
+        val stateDirectory = filesDir.resolve("mist").absolutePath
         val appConfig = AppConfig(
             appId = "io.github.vafu.mist",
             secretNamespace = "io.github.vafu.mist",
-            stateDirectory = filesDir.resolve("mist").absolutePath,
+            stateDirectory = stateDirectory,
         )
         val secretStore = AndroidSecretStore(applicationContext, appConfig.secretNamespace)
         runCatching {
-            createMistConnectWithOptions(
+            val runtime = createMistKmpRuntime(
                 appConfig,
                 DeviceInfo(
                     displayName = Build.MODEL,
                     deviceClass = DeviceClass.PHONE,
                     platform = Platform.ANDROID,
                 ),
-                MistConnectOptions(
-                    plugins = listOf(
-                        Plugin.BLOBS,
-                        Plugin.NOTIFICATIONS,
-                        Plugin.CLIPBOARD,
-                        Plugin.FILES,
-                        Plugin.MEDIA,
-                        Plugin.VAULTS,
-                    ),
-                    filesInbox = null,
+                MistKmpOptions(
                     platformSecrets = false,
+                    localOnly = false,
                 ),
-                mediaHandler,
                 secretStore,
             )
-        }.onSuccess { runtime ->
-            app = runtime
-            devices = runtime.deviceManager()
-            pairing = runtime.pairing()
-            notifications = runtime.notificationChannel()
-            clipboard = runtime.clipboard()
-            files = runtime.files()
-            media = runtime.media()
-            runtimeReady.complete(clipboard)
+            val runtimeHandle = runtime
+            val blobsHandle = attachBlobs(
+                runtimeHandle,
+                File(stateDirectory, "blobs").absolutePath,
+            )
+            val devicesHandle = runtimeHandle.deviceManager()
+            val pairingHandle = runtimeHandle.pairing()
+            val notificationsHandle = attachNotifications(
+                runtimeHandle,
+                blobsHandle,
+                File(stateDirectory, "notifications").absolutePath,
+            )
+            val clipboardHandle = attachClipboard(
+                runtimeHandle,
+                blobsHandle,
+                File(stateDirectory, "clipboard").absolutePath,
+            )
+            val filesHandle = attachFiles(runtimeHandle, blobsHandle, null)
+            val mediaHandle = attachMedia(
+                runtimeHandle,
+                blobsHandle,
+                File(stateDirectory, "media").absolutePath,
+                mediaHandler,
+            )
+            val vaultsHandle = attachVaults(
+                runtimeHandle,
+                blobsHandle,
+                File(stateDirectory, "docs").absolutePath,
+            )
+            RuntimeHandles(
+                runtime = runtimeHandle,
+                blobs = blobsHandle,
+                devices = devicesHandle,
+                pairing = pairingHandle,
+                notifications = notificationsHandle,
+                clipboard = clipboardHandle,
+                files = filesHandle,
+                media = mediaHandle,
+                vaults = vaultsHandle,
+            )
+        }.onSuccess { handles ->
+            app = handles.runtime
+            blobs = handles.blobs
+            devices = handles.devices
+            pairing = handles.pairing
+            notifications = handles.notifications
+            clipboard = handles.clipboard
+            files = handles.files
+            media = handles.media
+            vaults = handles.vaults
+            runtimeReady.complete(handles.clipboard)
             publishSnapshot()
             scope.launch { forwardDeviceEvents() }
             scope.launch { receiveRemoteNotifications() }
@@ -968,19 +1011,37 @@ public class MistRuntimeService : Service() {
         mediaSession?.release()
         mediaSession = null
         androidMedia?.stop()
+        vaults?.close()
         media?.close()
         clipboard?.close()
         files?.close()
         notifications?.close()
         pairing?.close()
         devices?.close()
+        blobs?.close()
         app?.close()
+        vaults = null
+        media = null
+        clipboard = null
         files = null
         notifications = null
         pairing = null
         devices = null
+        blobs = null
         app = null
     }
+
+    private data class RuntimeHandles(
+        val runtime: MistKmpRuntime,
+        val blobs: MistBlobs,
+        val devices: MistDevices,
+        val pairing: MistPairing,
+        val notifications: MistNotifications,
+        val clipboard: MistClipboard,
+        val files: MistFiles,
+        val media: MistMedia,
+        val vaults: MistVaultServices,
+    )
 
     private companion object {
         const val TAG: String = "MistRuntimeService"
