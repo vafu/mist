@@ -578,12 +578,14 @@ impl Vaults for VaultService {
                     devices
                         .iter()
                         .find(|device| device.endpoint_id == member.endpoint_id)
-                        .map(|device| device.device.clone())
-                        .unwrap_or_else(|| DeviceInfo {
-                            display_name: member.endpoint_id.clone(),
-                            device_class: mist_sdk::DeviceClass::Other,
-                            platform: mist_sdk::Platform::Other,
-                        })
+                        .map_or_else(
+                            || DeviceInfo {
+                                display_name: member.endpoint_id.clone(),
+                                device_class: mist_sdk::DeviceClass::Other,
+                                platform: mist_sdk::Platform::Other,
+                            },
+                            |device| device.device.clone(),
+                        )
                 };
                 VaultMember {
                     vault_id: member.vault_id,
