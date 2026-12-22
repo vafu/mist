@@ -13,6 +13,14 @@ members = [
     "extensions/mist-bundle",
     "mist-connect/linux",
     "mist-connect/ffi",
+    "mist-connect/kmp/core",
+    "mist-connect/kmp/extensions/blobs",
+    "mist-connect/kmp/extensions/notifications",
+    "mist-connect/kmp/extensions/clipboard",
+    "mist-connect/kmp/extensions/files",
+    "mist-connect/kmp/extensions/media",
+    "mist-connect/kmp/extensions/vaults",
+    "mist-connect/kmp/native",
 ]
 resolver = "3"
 

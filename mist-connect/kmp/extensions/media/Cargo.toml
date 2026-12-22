@@ -1,0 +1,29 @@
+[package]
+name = "mist-kmp-ext-media"
+description = "Kotlin Multiplatform wrapper for the Mist media extension"
+edition.workspace = true
+rust-version.workspace = true
+version.workspace = true
+publish = false
+
+[lib]
+name = "mist_kmp_ext_media"
+
+[features]
+default = ["ffi"]
+ffi = [
+    "dep:uniffi",
+    "mist-kmp-core/ffi",
+    "mist-kmp-ext-blobs/ffi",
+    "mist-ext-media/ffi",
+]
+
+[dependencies]
+mist-ext-media = { path = "../../../../extensions/mist-ext-media" }
+mist-kmp-core = { path = "../../core" }
+mist-kmp-ext-blobs = { path = "../blobs" }
+tokio.workspace = true
+uniffi = { version = "=0.29.4", optional = true }
+
+[lints]
+workspace = true

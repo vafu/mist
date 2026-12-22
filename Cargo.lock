@@ -2807,6 +2807,96 @@ dependencies = [
 ]
 
 [[package]]
+name = "mist-kmp-core"
+version = "0.1.0"
+dependencies = [
+ "mist",
+ "mist-sdk",
+ "tempfile",
+ "tokio",
+ "uniffi",
+]
+
+[[package]]
+name = "mist-kmp-ext-blobs"
+version = "0.1.0"
+dependencies = [
+ "mist-ext-blobs",
+ "mist-kmp-core",
+ "uniffi",
+]
+
+[[package]]
+name = "mist-kmp-ext-clipboard"
+version = "0.1.0"
+dependencies = [
+ "mist-ext-clipboard",
+ "mist-kmp-core",
+ "mist-kmp-ext-blobs",
+ "tokio",
+ "uniffi",
+]
+
+[[package]]
+name = "mist-kmp-ext-files"
+version = "0.1.0"
+dependencies = [
+ "mist-ext-files",
+ "mist-kmp-core",
+ "mist-kmp-ext-blobs",
+ "tokio",
+ "uniffi",
+]
+
+[[package]]
+name = "mist-kmp-ext-media"
+version = "0.1.0"
+dependencies = [
+ "mist-ext-media",
+ "mist-kmp-core",
+ "mist-kmp-ext-blobs",
+ "tokio",
+ "uniffi",
+]
+
+[[package]]
+name = "mist-kmp-ext-notifications"
+version = "0.1.0"
+dependencies = [
+ "mist-ext-notifications",
+ "mist-kmp-core",
+ "mist-kmp-ext-blobs",
+ "tokio",
+ "uniffi",
+]
+
+[[package]]
+name = "mist-kmp-ext-vaults"
+version = "0.1.0"
+dependencies = [
+ "mist-ext-vault",
+ "mist-kmp-core",
+ "mist-kmp-ext-blobs",
+ "tokio",
+ "uniffi",
+]
+
+[[package]]
+name = "mist-kmp-native"
+version = "0.1.0"
+dependencies = [
+ "mist-kmp-core",
+ "mist-kmp-ext-blobs",
+ "mist-kmp-ext-clipboard",
+ "mist-kmp-ext-files",
+ "mist-kmp-ext-media",
+ "mist-kmp-ext-notifications",
+ "mist-kmp-ext-vaults",
+ "mist-sdk",
+ "tempfile",
+]
+
+[[package]]
 name = "mist-sdk"
 version = "0.1.0"
 dependencies = [

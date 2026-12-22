@@ -1,0 +1,22 @@
+[package]
+name = "mist-kmp-ext-blobs"
+description = "Kotlin Multiplatform wrapper for the Mist blobs extension"
+edition.workspace = true
+rust-version.workspace = true
+version.workspace = true
+publish = false
+
+[lib]
+name = "mist_kmp_ext_blobs"
+
+[features]
+default = ["ffi"]
+ffi = ["dep:uniffi", "mist-kmp-core/ffi"]
+
+[dependencies]
+mist-ext-blobs = { path = "../../../../extensions/mist-ext-blobs" }
+mist-kmp-core = { path = "../../core" }
+uniffi = { version = "=0.29.4", optional = true }
+
+[lints]
+workspace = true

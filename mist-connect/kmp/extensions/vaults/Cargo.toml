@@ -1,0 +1,29 @@
+[package]
+name = "mist-kmp-ext-vaults"
+description = "Kotlin Multiplatform wrapper for the Mist vault extension"
+edition.workspace = true
+rust-version.workspace = true
+version.workspace = true
+publish = false
+
+[lib]
+name = "mist_kmp_ext_vaults"
+
+[features]
+default = ["ffi"]
+ffi = [
+    "dep:uniffi",
+    "mist-kmp-core/ffi",
+    "mist-kmp-ext-blobs/ffi",
+    "mist-ext-vault/ffi",
+]
+
+[dependencies]
+mist-ext-vault = { path = "../../../../extensions/mist-ext-vault" }
+mist-kmp-core = { path = "../../core" }
+mist-kmp-ext-blobs = { path = "../blobs" }
+tokio.workspace = true
+uniffi = { version = "=0.29.4", optional = true }
+
+[lints]
+workspace = true

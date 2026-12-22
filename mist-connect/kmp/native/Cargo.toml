@@ -1,0 +1,45 @@
+[package]
+name = "mist-kmp-native"
+description = "Native Mist KMP binding artifact linking core and extension components"
+edition.workspace = true
+rust-version.workspace = true
+version.workspace = true
+publish = false
+
+[lib]
+name = "mist_kmp"
+crate-type = ["cdylib", "rlib"]
+
+[features]
+default = ["full"]
+ffi = ["mist-kmp-core/ffi"]
+blobs = ["mist-kmp-ext-blobs/ffi"]
+notifications = ["blobs", "mist-kmp-ext-notifications/ffi"]
+clipboard = ["blobs", "mist-kmp-ext-clipboard/ffi"]
+files = ["blobs", "mist-kmp-ext-files/ffi"]
+media = ["blobs", "mist-kmp-ext-media/ffi"]
+vaults = ["blobs", "mist-kmp-ext-vaults/ffi"]
+full = [
+    "blobs",
+    "notifications",
+    "clipboard",
+    "files",
+    "media",
+    "vaults",
+]
+
+[dependencies]
+mist-kmp-core = { path = "../core" }
+mist-kmp-ext-blobs = { path = "../extensions/blobs" }
+mist-kmp-ext-clipboard = { path = "../extensions/clipboard" }
+mist-kmp-ext-files = { path = "../extensions/files" }
+mist-kmp-ext-media = { path = "../extensions/media" }
+mist-kmp-ext-notifications = { path = "../extensions/notifications" }
+mist-kmp-ext-vaults = { path = "../extensions/vaults" }
+
+[dev-dependencies]
+mist-sdk = { path = "../../../core/mist-sdk", features = ["ffi"] }
+tempfile.workspace = true
+
+[lints]
+workspace = true
