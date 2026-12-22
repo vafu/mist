@@ -24,6 +24,10 @@ tasks.withType<KotlinCompilationTask<*>>().configureEach {
     dependsOn(generateBindings)
 }
 
+tasks.matching { it.name == "prepareAndroidMainArtProfile" }.configureEach {
+    dependsOn(generateBindings)
+}
+
 kotlin {
     explicitApi()
 
@@ -31,6 +35,7 @@ kotlin {
         namespace = "io.github.vafu.mist.kmp.ext.clipboard"
         compileSdk = 37
         minSdk = 26
+        androidResources.enable = true
     }
 
     sourceSets {
@@ -47,6 +52,10 @@ kotlin {
             kotlin.srcDir(moduleBindings.map { it.dir("androidMain/kotlin") })
             dependencies {
                 implementation(libs.androidx.annotation)
+                implementation(libs.androidx.core.ktx)
+                implementation(libs.androidx.lifecycle.common)
+                implementation(libs.androidx.collection)
+                implementation(libs.androidx.startup.runtime)
                 implementation("net.java.dev.jna:jna:${libs.versions.jna.get()}@aar")
             }
         }

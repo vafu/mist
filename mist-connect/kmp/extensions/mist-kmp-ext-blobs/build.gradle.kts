@@ -22,6 +22,10 @@ tasks.withType<KotlinCompilationTask<*>>().configureEach {
     dependsOn(generateBindings)
 }
 
+tasks.matching { it.name == "prepareAndroidMainArtProfile" }.configureEach {
+    dependsOn(generateBindings)
+}
+
 kotlin {
     explicitApi()
 
