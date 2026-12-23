@@ -18,6 +18,7 @@ pub use mist_kmp_ext_notifications::{
     MistNotifications, attach_notifications,
 };
 pub use mist_kmp_ext_vaults::{MistVaultResolver, MistVaultServices, MistVaults, attach_vaults};
+pub use mist_kmp_ext_zipline::{MistZipline, MistZiplineEvents, attach_zipline};
 
 #[cfg(test)]
 mod tests {
@@ -78,6 +79,7 @@ mod tests {
         let vault_service = vaults.vaults();
         assert!(vault_service.list().is_ok());
         let _resolver = vaults.resolver();
+        let _zipline = attach_zipline(Arc::clone(&runtime)).unwrap();
         runtime.shutdown().unwrap();
     }
 }

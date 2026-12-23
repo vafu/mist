@@ -36,6 +36,7 @@ mist-kmp-ext-files = { path = "../extensions/files" }
 mist-kmp-ext-media = { path = "../extensions/media" }
 mist-kmp-ext-notifications = { path = "../extensions/notifications" }
 mist-kmp-ext-vaults = { path = "../extensions/vaults" }
+mist-kmp-ext-zipline = { path = "../extensions/zipline" }
 
 [dev-dependencies]
 mist-sdk = { path = "../../../core/mist-sdk", features = ["ffi"] }

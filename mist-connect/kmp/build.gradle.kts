@@ -22,6 +22,7 @@ val kmpRustCrates = listOf(
     "extensions/files",
     "extensions/media",
     "extensions/vaults",
+    "extensions/zipline",
 ).map { kmpDirectory.dir(it) }
 val mistRustInputDirs = (
     listOf(
@@ -54,6 +55,8 @@ val uniffiConfigNames = listOf(
     "mist_kmp_ext_media",
     "mist_ext_vault",
     "mist_kmp_ext_vaults",
+    "mist_ext_zipline",
+    "mist_kmp_ext_zipline",
 )
 val uniffiConfigs = uniffiConfigNames.associateWith {
     layout.projectDirectory.file("uniffi/$it.toml")

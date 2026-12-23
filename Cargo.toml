@@ -10,6 +10,7 @@ members = [
     "extensions/mist-ext-files",
     "extensions/mist-ext-media",
     "extensions/mist-ext-vault",
+    "extensions/mist-ext-zipline",
     "extensions/mist-bundle",
     "mist-connect/linux",
     "mist-connect/ffi",
@@ -20,6 +21,7 @@ members = [
     "mist-connect/kmp/extensions/files",
     "mist-connect/kmp/extensions/media",
     "mist-connect/kmp/extensions/vaults",
+    "mist-connect/kmp/extensions/zipline",
     "mist-connect/kmp/native",
 ]
 resolver = "3"

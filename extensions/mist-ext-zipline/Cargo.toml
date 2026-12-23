@@ -1,0 +1,21 @@
+[package]
+name = "mist-ext-zipline"
+description = "Opaque bundle and message transport channel for Mist Zipline"
+edition.workspace = true
+rust-version.workspace = true
+version.workspace = true
+publish = false
+
+[features]
+default = []
+ffi = ["dep:uniffi", "mist-sdk/ffi"]
+
+[dependencies]
+async-trait = "=0.1.89"
+mist-sdk = { path = "../../core/mist-sdk" }
+thiserror = "=1.0.69"
+tokio.workspace = true
+uniffi = { version = "=0.29.4", optional = true }
+
+[lints]
+workspace = true

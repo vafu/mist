@@ -2807,6 +2807,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "mist-ext-zipline"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "mist-sdk",
+ "thiserror 1.0.69",
+ "tokio",
+ "uniffi",
+]
+
+[[package]]
 name = "mist-kmp-core"
 version = "0.1.0"
 dependencies = [
@@ -2882,6 +2893,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "mist-kmp-ext-zipline"
+version = "0.1.0"
+dependencies = [
+ "mist-ext-zipline",
+ "mist-kmp-core",
+ "tokio",
+ "uniffi",
+]
+
+[[package]]
 name = "mist-kmp-native"
 version = "0.1.0"
 dependencies = [
@@ -2892,6 +2913,7 @@ dependencies = [
  "mist-kmp-ext-media",
  "mist-kmp-ext-notifications",
  "mist-kmp-ext-vaults",
+ "mist-kmp-ext-zipline",
  "mist-sdk",
  "tempfile",
 ]
