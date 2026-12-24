@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use async_trait::async_trait;
 use mist_sdk::{ChannelError, ChannelHandler, Extension, ExtensionDescriptor, Host, HostError};
 use thiserror::Error;
-use tokio::sync::broadcast;
+use tokio::sync::{Mutex as AsyncMutex, broadcast};
 
 const CHANNEL: &str = "zipline";
 const MAX_PAYLOAD_BYTES: usize = 8 * 1024 * 1024;
@@ -144,20 +144,21 @@ impl ZiplineTransport for ZiplineService {
 
     fn subscribe(&self) -> Arc<dyn ZiplineEventStream> {
         Arc::new(ZiplineEventService {
-            receiver: self.shared.events.subscribe(),
+            receiver: AsyncMutex::new(self.shared.events.subscribe()),
         })
     }
 }
 
 #[derive(Debug)]
 struct ZiplineEventService {
-    receiver: broadcast::Receiver<ZiplineFrame>,
+    receiver: AsyncMutex<broadcast::Receiver<ZiplineFrame>>,
 }
 
 #[async_trait]
 impl ZiplineEventStream for ZiplineEventService {
     async fn next(&self) -> Result<ZiplineFrame, ZiplineError> {
-        let mut receiver = self.receiver.resubscribe();
+        let mut receiver: tokio::sync::MutexGuard<'_, broadcast::Receiver<ZiplineFrame>> =
+            self.receiver.lock().await;
         let frame = receiver.recv().await.map_err(|error| match error {
             broadcast::error::RecvError::Closed => ZiplineError::Closed,
             broadcast::error::RecvError::Lagged(count) => ZiplineError::Lagged { count },
