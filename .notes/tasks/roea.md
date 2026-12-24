@@ -19,3 +19,7 @@ Responsibilities:
 ## Progress (2026-12-23)
 
 M0 slice implemented in Mist repo commit `2ac61a5`: `mist-ext-zipline` registers opaque `zipline` channel (8 MiB payload cap, bounded event stream) and `mist-kmp-ext-zipline` exposes attach/send/subscribe via KMP SDK. Mist core decodes no Sich/counter bytes. Bundle verification/loading and scoped service host for M0 live in Sich host-core for now; production generic Mist Zipline library extraction can follow after M0. Verified with Rust clippy/tests and real Android emulator↔Linux host Mist traffic. See Sich [[research/hbfc]].
+
+## Event stream fix (2026-12-24)
+
+`ZiplineEventService::next` previously called `resubscribe()` on every call, losing frames sent between calls (observed during Sich bundle/plugin handshake). Fixed in `a3f5d02` to retain a persistent broadcast receiver under an async mutex; rebuilt Android native `libmist_kmp.so` and verified Sich fixture/real Pi emulator flows.
