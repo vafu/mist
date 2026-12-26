@@ -24,7 +24,7 @@ Key decisions:
 
 - Capabilities are removed completely (no Capability types, storage, wire messages, D-Bus/CLI/UI).
 - Every feature is a separate extension crate with its own payload/protocol; crates that carry UniFFI data types expose an optional `ffi` feature. `mist-ext-blobs` has no proto/build.rs (its transport is `iroh-blobs`), and its replica seam is behind the `replica` feature.
-- Channels: ALPN `mist/ch/2/<name>`, length-delimited protobuf payloads, core never decodes payloads.
+- Channels: ALPN `mist/ch/<name>`, length-delimited protobuf payloads, core never decodes payloads.
   - one-way frame on a uni stream (`send`)
   - request/response frame on a bi stream (`request` / `ChannelHandler::handle_request`)
   - inbound channel connections require a paired endpoint
@@ -88,9 +88,9 @@ Migration checklist:
 - Extension descriptors are local composition metadata only (id, version,
   channels, raw protocol ALPN bytes). Validation rejects empty/duplicate ids,
   invalid/duplicate channels, duplicate protocols, channel/protocol collisions,
-  and reserved `mist/1`/`mist/ch/2/` ALPNs in both bundle and runtime attach.
+  and reserved `mist/1`/`mist/ch/` ALPNs in both bundle and runtime attach.
   Peers rely on paired trust + per-channel behavior; no capability negotiation is
-  re-introduced (`mist/ch/2/<name>` remains the compatibility boundary).
+  re-introduced (`mist/ch/<name>` remains the compatibility boundary).
 - Secret errors are `Unavailable`/`Corrupt`/`Failed`; fallback only applies to
   `Unavailable`, corrupt entries propagate, and existing trusted state without
   an identity fails startup instead of rotating the endpoint identity.
@@ -137,9 +137,9 @@ Migration checklist:
   no process-global runtime (feature-gated `iroh` remains out of the core
   contract unless enabled). FFI owns one runtime per `MistConnect`.
 
-## Channel response envelope (v2)
+## Channel response envelope
 
-- Channel ALPN prefix is `mist/ch/2/<name>`. Bidirectional request streams use
+- Channel ALPN prefix is `mist/ch/<name>`. Bidirectional request streams use
   an explicit `[version=1, status, ...]` envelope: `Ok` carries payload bytes,
   `Err` carries a `ChannelErrorCode` + UTF-8 message. One-way frames remain
   opaque length-delimited payloads; handler errors are logged by the runtime.

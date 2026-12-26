@@ -1,6 +1,6 @@
 //! Extension channel registry and inbound channel connections.
 //!
-//! Each channel is negotiated on its own ALPN (`mist/ch/2/<name>`). Payloads
+//! Each channel is negotiated on its own ALPN (`mist/ch/<name>`). Payloads
 //! are opaque length-delimited frames; the core runtime never decodes them.
 
 use std::collections::HashMap;

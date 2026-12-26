@@ -5,10 +5,10 @@ use thiserror::Error;
 
 /// Prefix of the ALPN negotiated by every Mist extension channel.
 ///
-/// The full ALPN is `mist/ch/2/<name>` where `<name>` is the channel name.
-/// Version 2 carries the explicit [`ChannelResponse`] envelope on request
-/// streams; one-way frames remain opaque payloads.
-pub const CHANNEL_ALPN_PREFIX: &str = "mist/ch/2/";
+/// The full ALPN is `mist/ch/<name>` where `<name>` is the channel name.
+/// Request streams carry the explicit [`ChannelResponse`] envelope; one-way
+/// frames remain opaque payloads.
+pub const CHANNEL_ALPN_PREFIX: &str = "mist/ch/";
 
 /// Reserved session ALPN (`mist/1`).
 pub const SESSION_ALPN: &[u8] = b"mist/1";
@@ -245,8 +245,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn channel_alpn_uses_envelope_version() {
-        assert_eq!(channel_alpn("files"), b"mist/ch/2/files");
+    fn channel_alpn_uses_channel_prefix() {
+        assert_eq!(channel_alpn("files"), b"mist/ch/files");
     }
 
     #[test]

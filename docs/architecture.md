@@ -66,7 +66,7 @@ embedding app / FFI / Linux daemon
 - `Host` is the only runtime seam an extension sees, split into domain traits
   (`ChannelHost`, `KvHost`, `SecretHost`, `ExecutorHost`) plus identity/device
   and feature-gated Iroh transport accessors. Core never decodes extension
-  payloads. Channels negotiate `mist/ch/2/<name>` ALPNs and bidirectional
+  payloads. Channels negotiate `mist/ch/<name>` ALPNs and bidirectional
   requests use a versioned `Ok`/`Err` response envelope; raw protocols register
   their own ALPNs and are gated on a trusted, paired endpoint. Extension
   descriptors (id/version/channels/raw protocol ALPN bytes) are validated for
